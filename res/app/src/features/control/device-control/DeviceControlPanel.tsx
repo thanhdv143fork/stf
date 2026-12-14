@@ -271,8 +271,9 @@ export default function DeviceControlPanel({device, control, standalone, mobile 
   )
 
   if (standalone) {
+    const mobileClasses = mobile ? ` ${classes.mobile}${fillScreen ? ` ${classes.mobileFill}` : ''}` : ''
     return (
-      <div className={`${classes.panel} ${classes.standalone}${mobile ? ` ${classes.mobile}` : ''} interact-control stf-device-control`}>
+      <div className={`${classes.panel} ${classes.standalone}${mobileClasses} interact-control stf-device-control`}>
         {stage}
         {mobile && (
           <MobileControlOverlay

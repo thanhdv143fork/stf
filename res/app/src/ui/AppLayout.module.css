@@ -65,3 +65,14 @@
   flex: 1 1 auto;
   min-height: 0;
 }
+
+.mobileShell {
+  height: 100%;
+  box-sizing: border-box;
+  padding:
+    env(safe-area-inset-top, 0px)
+    env(safe-area-inset-right, 0px)
+    env(safe-area-inset-bottom, 0px)
+    env(safe-area-inset-left, 0px);
+  overflow: auto;
+}

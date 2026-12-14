@@ -211,7 +211,8 @@ export function AppLayout() {
   const [opened, {toggle, close}] = useDisclosure(false)
   const alertMessage = useAlertMessage()
   const hideMenu = basicMode || standalone
-  const isControlRoute = location.pathname.startsWith('/control')
+  const isControlRoute = location.pathname.startsWith('/control') ||
+    location.pathname.startsWith('/c/')
   const mainRef = useRef<HTMLElement>(null)
   const previousSection = useRef<string | undefined>(undefined)
   const reducedMotion = useReducedMotion(undefined, {getInitialValueInEffect: false})
@@ -265,7 +266,7 @@ export function AppLayout() {
 
   if (hideMenu) {
     return (
-      <Box className='fill-height'>
+      <Box className={basicMode && !isControlRoute ? classes.mobileShell : 'fill-height'}>
         <Outlet />
       </Box>
     )

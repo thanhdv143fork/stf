@@ -32,20 +32,20 @@ interface Position {
   y: number
 }
 
-function clampPosition(pos: Position): Position {
-  const maxX = Math.max(EDGE_MARGIN, window.innerWidth - HANDLE_SIZE - EDGE_MARGIN)
-  const maxY = Math.max(EDGE_MARGIN, window.innerHeight - HANDLE_SIZE - EDGE_MARGIN)
+function clampPosition(pos: Position, width: number, height: number): Position {
+  const maxX = Math.max(EDGE_MARGIN, width - HANDLE_SIZE - EDGE_MARGIN)
+  const maxY = Math.max(EDGE_MARGIN, height - HANDLE_SIZE - EDGE_MARGIN)
   return {
     x: Math.min(Math.max(pos.x, EDGE_MARGIN), maxX)
   , y: Math.min(Math.max(pos.y, EDGE_MARGIN), maxY)
   }
 }
 
-function defaultPosition(): Position {
+function defaultPosition(width: number, height: number): Position {
   return clampPosition({
-    x: window.innerWidth - HANDLE_SIZE - EDGE_MARGIN
+    x: width - HANDLE_SIZE - EDGE_MARGIN
   , y: EDGE_MARGIN
-  })
+  }, width, height)
 }
 
 export interface MobileControlOverlayProps {
@@ -67,10 +67,14 @@ export function MobileControlOverlay({
   , onToggleAudio, onToggleFillScreen, onRotateView, onVolumeKey, onStopUsing
 }: MobileControlOverlayProps) {
   const {t} = useTranslation()
+  const frameRef = useRef<HTMLDivElement>(null)
   const [open, setOpen] = useState(false)
   const [idle, setIdle] = useState(false)
   const [fullscreen, setFullscreen] = useState(() => Boolean(document.fullscreenElement))
-  const [position, setPosition] = useState<Position>(defaultPosition)
+  const [bounds, setBounds] = useState(() => ({width: window.innerWidth, height: window.innerHeight}))
+  const [position, setPosition] = useState<Position>(() =>
+    defaultPosition(window.innerWidth, window.innerHeight)
+  )
   const dragRef = useRef<{
     pointerId: number
     startX: number
@@ -80,16 +84,29 @@ export function MobileControlOverlay({
     moved: boolean
   } | null>(null)
 
-  useEffect(() => {
-    const onResize = () => setPosition((current) => clampPosition(current))
-    const onFullscreenChange = () => setFullscreen(Boolean(document.fullscreenElement))
-    window.addEventListener('resize', onResize)
-    document.addEventListener('fullscreenchange', onFullscreenChange)
-    return () => {
-      window.removeEventListener('resize', onResize)
-      document.removeEventListener('fullscreenchange', onFullscreenChange)
+  const measureFrame = useCallback(() => {
+    const el = frameRef.current
+    return {
+      width: el && el.clientWidth > 0 ? el.clientWidth : window.innerWidth
+    , height: el && el.clientHeight > 0 ? el.clientHeight : window.innerHeight
     }
   }, [])
+
+  useEffect(() => {
+    const sync = () => {
+      const next = measureFrame()
+      setBounds(next)
+      setPosition((current) => clampPosition(current, next.width, next.height))
+    }
+    sync()
+    const onFullscreenChange = () => setFullscreen(Boolean(document.fullscreenElement))
+    window.addEventListener('resize', sync)
+    document.addEventListener('fullscreenchange', onFullscreenChange)
+    return () => {
+      window.removeEventListener('resize', sync)
+      document.removeEventListener('fullscreenchange', onFullscreenChange)
+    }
+  }, [measureFrame])
 
   useEffect(() => {
     if (open) {
@@ -146,7 +163,9 @@ export function MobileControlOverlay({
       drag.moved = true
     }
     if (drag.moved) {
-      setPosition(clampPosition({x: drag.originX + dx, y: drag.originY + dy}))
+      const next = measureFrame()
+      setBounds(next)
+      setPosition(clampPosition({x: drag.originX + dx, y: drag.originY + dy}, next.width, next.height))
     }
   }
 
@@ -166,8 +185,8 @@ export function MobileControlOverlay({
   if (audioAvailable) {
     audioLabel = audioEnabled ? t('Mute Audio') : t('Unmute Audio')
   }
-  const openLeft = position.x > window.innerWidth / 2
-  const openAbove = position.y > window.innerHeight / 2
+  const openLeft = position.x > bounds.width / 2
+  const openAbove = position.y > bounds.height / 2
   const panelClasses = [
     classes.panel
   , openLeft ? classes.panelLeft : classes.panelRight
@@ -195,12 +214,13 @@ export function MobileControlOverlay({
           }}
         />
       )}
-      <div
-        className={classes.anchor}
-        style={{left: position.x, top: position.y}}
-        onTouchStart={(event) => event.stopPropagation()}
-        onMouseDown={(event) => event.stopPropagation()}
-      >
+      <div ref={frameRef} className={classes.safeFrame}>
+        <div
+          className={classes.anchor}
+          style={{left: position.x, top: position.y}}
+          onTouchStart={(event) => event.stopPropagation()}
+          onMouseDown={(event) => event.stopPropagation()}
+        >
         <button
           type='button'
           className={handleClasses}
@@ -362,6 +382,7 @@ export function MobileControlOverlay({
             </div>
           </div>
         )}
+        </div>
       </div>
     </>
   )
