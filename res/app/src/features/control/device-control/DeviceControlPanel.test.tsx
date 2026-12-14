@@ -17,6 +17,7 @@ const {stream, notifyFailure} = vi.hoisted(() => ({
   , audioAvailable: null as ((available: boolean) => void) | null
   , setAudioEnabled: vi.fn()
   , rotateViewBy: vi.fn()
+  , setFillScreen: vi.fn()
   , prepare: vi.fn()
   , accept: vi.fn()
   , cancel: vi.fn()
@@ -34,7 +35,11 @@ vi.mock('../screen/DeviceScreen', async() => {
     onAndroidInputReady?: (revision: string | null) => void
     onAudioAvailable?: (available: boolean) => void
     foldSwitchRef?: Ref<FoldSwitchScreen>
-    audioRef?: Ref<{setAudioEnabled: (enabled: boolean) => void; rotateViewBy: (delta: number) => void}>
+    audioRef?: Ref<{
+      setAudioEnabled: (enabled: boolean) => void
+      rotateViewBy: (delta: number) => void
+      setFillScreen: (fill: boolean) => void
+    }>
   }) {
     useImperativeHandle(foldSwitchRef, () => ({
       prepareFoldSwitch: stream.prepare
@@ -44,6 +49,7 @@ vi.mock('../screen/DeviceScreen', async() => {
     useImperativeHandle(audioRef, () => ({
       setAudioEnabled: stream.setAudioEnabled
     , rotateViewBy: stream.rotateViewBy
+    , setFillScreen: stream.setFillScreen
     }), [])
     useEffect(() => {
       stream.publish = onAndroidDisplayChange ?? null
@@ -86,6 +92,7 @@ describe('Foldable posture controls', () => {
     keyPress.mockReset()
     stream.setAudioEnabled.mockReset()
     stream.rotateViewBy.mockReset()
+    stream.setFillScreen.mockReset()
     stream.prepare.mockReset().mockImplementation(() => {
       stream.ready?.(null)
       return true
@@ -105,7 +112,7 @@ describe('Foldable posture controls', () => {
     vi.unstubAllGlobals()
   })
 
-  async function render(readOnly = false, platform = 'Android', standalone = false) {
+  async function render(readOnly = false, platform = 'Android', standalone = false, mobile = false) {
     const owner = {email: 'operator@example.test'}
     const device: Device = {
       platform, serial: 'foldable', channel: 'foldable-channel', present: true, ready: true, status: 3
@@ -115,7 +122,7 @@ describe('Foldable posture controls', () => {
     }
     const control = {readOnly, setFoldablePosture, rotate, keyPress} as unknown as Control
     await act(async() => root.render(<AuthProviders><MemoryRouter>
-      <DeviceControlPanel device={device} control={control} standalone={standalone} />
+      <DeviceControlPanel device={device} control={control} standalone={standalone} mobile={mobile} />
     </MemoryRouter></AuthProviders>))
   }
 
@@ -360,5 +367,29 @@ describe('Foldable posture controls', () => {
     await act(async() => toolbarButton('Rotate Right').click())
     expect(stream.rotateViewBy.mock.calls).toEqual([[-90], [90], [90]])
     expect(rotate).not.toHaveBeenCalled()
+  })
+
+  it('shows floating mobile controls in standalone mobile mode and toggles audio/fill/keys', async() => {
+    await render(false, 'Android', true, true)
+    await act(async() => stream.audioAvailable?.(true))
+
+    const handle = toolbarButton('Device controls')
+    await act(async() => {
+      handle.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true, pointerId: 1, clientX: 10, clientY: 10}))
+      handle.dispatchEvent(new PointerEvent('pointerup', {bubbles: true, pointerId: 1, clientX: 10, clientY: 10}))
+    })
+
+    await act(async() => toolbarButton('Unmute Audio').click())
+    expect(stream.setAudioEnabled).toHaveBeenCalledWith(true)
+
+    await act(async() => toolbarButton('Fill Screen').click())
+    expect(stream.setFillScreen).toHaveBeenCalledWith(true)
+
+    await act(async() => toolbarButton('Rotate Right').click())
+    expect(stream.rotateViewBy).toHaveBeenCalledWith(90)
+
+    await act(async() => toolbarButton('Back').click())
+    await act(async() => toolbarButton('Volume Up').click())
+    expect(keyPress.mock.calls).toEqual([['back'], ['volume_up']])
   })
 })

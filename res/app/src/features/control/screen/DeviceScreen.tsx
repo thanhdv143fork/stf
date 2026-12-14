@@ -23,12 +23,14 @@ const fingerIndexes = Array.from({length: FINGER_COUNT}, (_, index) => index)
 export interface ScreenAudioControl {
   setAudioEnabled: (enabled: boolean) => void
   rotateViewBy: (delta: number) => void
+  setFillScreen: (fill: boolean) => void
 }
 
 export interface DeviceScreenProps {
   device: Device
   control: Control
   showScreen: boolean
+  mobile?: boolean
   androidDisplay?: AndroidDisplayState | null
   posturePending?: boolean
   onAndroidDisplayChange?: (state: AndroidDisplayState | null) => void
@@ -40,8 +42,9 @@ export interface DeviceScreenProps {
 }
 
 export function DeviceScreen({
-  device, control, showScreen, androidDisplay = null, posturePending = false, onAndroidDisplayChange
-  , onAndroidInputReady, onFoldSwitchInterrupted, onAudioAvailable, foldSwitchRef, audioRef
+  device, control, showScreen, mobile = false, androidDisplay = null, posturePending = false
+  , onAndroidDisplayChange, onAndroidInputReady, onFoldSwitchInterrupted, onAudioAvailable
+  , foldSwitchRef, audioRef
 }: DeviceScreenProps) {
   const {t} = useTranslation()
   const streamStatusMessages = {
@@ -109,6 +112,7 @@ export function DeviceScreen({
   useImperativeHandle(audioRef, () => ({
     setAudioEnabled: enabled => streamRef.current?.setAudioEnabled(enabled)
   , rotateViewBy: delta => streamRef.current?.rotateViewBy(delta)
+  , setFillScreen: fill => streamRef.current?.setFillScreen(fill)
   }), [])
 
   useEffect(() => {
@@ -220,7 +224,7 @@ export function DeviceScreen({
   }
 
   return (
-    <div ref={rootRef} className='device-screen'>
+    <div ref={rootRef} className={`device-screen${mobile ? ' mobile-immersive' : ''}`}>
       <div ref={positionerRef} className='positioner'>
         <canvas ref={canvasRef} className='screen' />
         <canvas className='hacky-stretcher' width={1} height={1} />

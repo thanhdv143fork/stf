@@ -15,6 +15,7 @@ import type {PaneProps} from '../types'
 import {DeviceContextMenu} from './DeviceContextMenu'
 import {DeviceControlKey} from './DeviceControlKey'
 import {DeviceToolbar} from './DeviceToolbar'
+import {MobileControlOverlay} from './MobileControlOverlay'
 import {installDroppedFiles} from './install-file'
 import {useControlHotkeys} from './use-control-hotkeys'
 import {useDeviceActions} from './use-device-actions'
@@ -33,12 +34,16 @@ interface PostureRequest {
   timer?: ReturnType<typeof setTimeout>
 }
 
-export default function DeviceControlPanel({device, control, standalone}: PaneProps & {standalone?: boolean}) {
+export default function DeviceControlPanel({device, control, standalone, mobile = false}: PaneProps & {
+  standalone?: boolean
+  mobile?: boolean
+}) {
   const {t} = useTranslation()
   const [showScreen, setShowScreen] = useState(true)
   const [audioAvailable, setAudioAvailable] = useState(false)
   const [audioEnabled, setAudioEnabled] = useState(false)
   const [viewRotation, setViewRotation] = useState(0)
+  const [fillScreen, setFillScreen] = useState(false)
   const [dragOver, setDragOver] = useState(false)
   const [androidDisplay, setAndroidDisplay] = useState<AndroidDisplayState | null>(null)
   const [androidInputRevision, setAndroidInputRevision] = useState<string | null>(null)
@@ -94,6 +99,46 @@ export default function DeviceControlPanel({device, control, standalone}: PanePr
     setViewRotation((current) => ((current + delta) % 360 + 360) % 360)
     audioRef.current?.rotateViewBy(delta)
   }, [])
+
+  const toggleFillScreen = useCallback(() => {
+    const next = !fillScreen
+    setFillScreen(next)
+    audioRef.current?.setFillScreen(next)
+  }, [fillScreen])
+
+  useEffect(() => {
+    if (!mobile || !navigator.wakeLock) {
+      return undefined
+    }
+    let sentinel: WakeLockSentinel | null = null
+    let disposed = false
+    const acquire = () => {
+      if (disposed || document.hidden) {
+        return
+      }
+      navigator.wakeLock.request('screen')
+        .then((lock) => {
+          if (disposed) {
+            lock.release().catch(() => undefined)
+            return
+          }
+          sentinel = lock
+        })
+        .catch(() => undefined)
+    }
+    const onVisibility = () => {
+      if (!document.hidden) {
+        acquire()
+      }
+    }
+    acquire()
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      disposed = true
+      document.removeEventListener('visibilitychange', onVisibility)
+      sentinel?.release().catch(() => undefined)
+    }
+  }, [mobile])
 
   const pressVolumeKey = useCallback((key: 'mute' | 'volume_down' | 'volume_up') => {
     if (!control.readOnly) {
@@ -189,40 +234,61 @@ export default function DeviceControlPanel({device, control, standalone}: PanePr
     </div>
   )
 
-  const stage = (
+  const stageBody = (
+    <div
+      className={`${classes.stage} ${dragOver ? `${classes.dragover} dragover` : ''}`}
+      onDragOver={onDragOver}
+      onDragLeave={() => setDragOver(false)}
+      onDrop={onDrop}
+      onContextMenu={mobile ? (event) => event.preventDefault() : undefined}
+    >
+      <DeviceScreen
+        device={device}
+        control={control}
+        showScreen={showScreen}
+        mobile={mobile}
+        androidDisplay={androidDisplay}
+        posturePending={posturePending}
+        onAndroidDisplayChange={updateAndroidDisplay}
+        onAndroidInputReady={updateAndroidInput}
+        onFoldSwitchInterrupted={finishPostureRequest}
+        onAudioAvailable={setAudioAvailable}
+        foldSwitchRef={foldSwitchRef}
+        audioRef={audioRef}
+      />
+    </div>
+  )
+
+  const stage = mobile ? stageBody : (
     <DeviceContextMenu
       device={device}
       control={control}
       rotationActions={{rotateBy: delta => rotateView(-delta), rotationDisabled: false}}
       onStopUsing={() => actions.stopUsing(device)}
     >
-      <div
-        className={`${classes.stage} ${dragOver ? `${classes.dragover} dragover` : ''}`}
-        onDragOver={onDragOver}
-        onDragLeave={() => setDragOver(false)}
-        onDrop={onDrop}
-      >
-        <DeviceScreen
-          device={device}
-          control={control}
-          showScreen={showScreen}
-          androidDisplay={androidDisplay}
-          posturePending={posturePending}
-          onAndroidDisplayChange={updateAndroidDisplay}
-          onAndroidInputReady={updateAndroidInput}
-          onFoldSwitchInterrupted={finishPostureRequest}
-          onAudioAvailable={setAudioAvailable}
-          foldSwitchRef={foldSwitchRef}
-          audioRef={audioRef}
-        />
-      </div>
+      {stageBody}
     </DeviceContextMenu>
   )
 
   if (standalone) {
     return (
-      <div className={`${classes.panel} ${classes.standalone} interact-control stf-device-control`}>
+      <div className={`${classes.panel} ${classes.standalone}${mobile ? ` ${classes.mobile}` : ''} interact-control stf-device-control`}>
         {stage}
+        {mobile && (
+          <MobileControlOverlay
+            control={control}
+            ios={ios}
+            audioAvailable={audioAvailable}
+            audioEnabled={audioEnabled}
+            fillScreen={fillScreen}
+            viewRotation={viewRotation}
+            onToggleAudio={toggleAudio}
+            onToggleFillScreen={toggleFillScreen}
+            onRotateView={rotateView}
+            onVolumeKey={pressVolumeKey}
+            onStopUsing={() => actions.stopUsing(device)}
+          />
+        )}
       </div>
     )
   }

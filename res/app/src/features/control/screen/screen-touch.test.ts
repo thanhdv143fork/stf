@@ -137,3 +137,36 @@ it('maps touch coordinates accurately when web viewRotation is 90, 180, or 270',
     unbind()
   }
 })
+
+it('maps touch coordinates edge-to-edge in fillScreen mode', () => {
+  const root = document.createElement('div')
+  Object.defineProperties(root, {offsetWidth: {value: 800}, offsetHeight: {value: 400}})
+  const control = {gestureStart: vi.fn(), gestureStop: vi.fn(), touchDown: vi.fn(), touchUp: vi.fn()
+    , touchMove: vi.fn(), touchCommit: vi.fn(), touchReset: vi.fn()}
+  const screen = {rotation: 0, viewRotation: 0, fillScreen: true, bounds: {x: 0, y: 0, w: 0, h: 0}}
+  const unbind = bindScreenTouch({
+    root, input: document.createElement('input')
+  , fingers: Array.from({length: 10}, () => document.createElement('span'))
+  , screen, scaler: scalingCoordinator(1080, 2400), control: control as unknown as Control
+  , singleTouch: false, screenSessionId: null
+  })
+  const tap = (pageX: number, pageY: number) => {
+    const down = new MouseEvent('mousedown', {cancelable: true})
+    Object.defineProperties(down, {pageX: {value: pageX}, pageY: {value: pageY}})
+    root.dispatchEvent(down)
+    document.dispatchEvent(new MouseEvent('mouseup'))
+    const call = control.touchDown.mock.calls.at(-1)!
+    return {xP: call[2] as number, yP: call[3] as number}
+  }
+  try {
+    expect(tap(0, 0)).toEqual({xP: 0, yP: 0})
+    expect(tap(400, 200)).toEqual({xP: 0.5, yP: 0.5})
+    expect(tap(800, 400)).toEqual({xP: 1, yP: 1})
+    screen.viewRotation = 90
+    expect(tap(800, 0)).toEqual({xP: 0, yP: 0})
+    expect(tap(0, 400)).toEqual({xP: 1, yP: 1})
+  }
+  finally {
+    unbind()
+  }
+})

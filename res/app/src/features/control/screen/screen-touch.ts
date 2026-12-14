@@ -73,8 +73,31 @@ export function bindScreenTouch(options: ScreenTouchOptions): () => void {
     screen.bounds.y = rect.top + window.scrollY
   }
 
+  function clamp01(value: number): number {
+    return Math.min(Math.max(value, 0), 1)
+  }
+
+  function fillCoords(boundingW: number, boundingH: number, relX: number, relY: number, rotation: number) {
+    if (boundingW <= 0 || boundingH <= 0) {
+      return {xP: 0, yP: 0}
+    }
+    switch (rotation) {
+      case 90:
+        return {xP: clamp01((boundingH - relY) / boundingH), yP: clamp01(relX / boundingW)}
+      case 180:
+        return {xP: clamp01((boundingW - relX) / boundingW), yP: clamp01((boundingH - relY) / boundingH)}
+      case 270:
+        return {xP: clamp01(relY / boundingH), yP: clamp01((boundingW - relX) / boundingW)}
+      default:
+        return {xP: clamp01(relX / boundingW), yP: clamp01(relY / boundingH)}
+    }
+  }
+
   function scale(x: number, y: number) {
     const effectiveRotation = ((screen.rotation - (screen.viewRotation ?? 0)) % 360 + 360) % 360
+    if (screen.fillScreen) {
+      return fillCoords(screen.bounds.w, screen.bounds.h, x, y, effectiveRotation)
+    }
     return (screen.inputScaler ?? scaler).coords(
       screen.bounds.w, screen.bounds.h, x, y, effectiveRotation
     )

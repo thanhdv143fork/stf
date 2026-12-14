@@ -1,0 +1,87 @@
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: transparent;
+}
+
+.anchor {
+  position: fixed;
+  z-index: 100;
+  touch-action: none;
+  user-select: none;
+}
+
+.handle {
+  width: 38px;
+  height: 38px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(18, 20, 24, 0.72);
+  color: #f1f3f5;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  transition: opacity 250ms ease, transform 120ms ease, background-color 150ms ease;
+}
+
+.handleIdle {
+  opacity: 0.34;
+}
+
+.handleOpen {
+  opacity: 1;
+  background: rgba(32, 35, 42, 0.92);
+  border-color: rgba(255, 255, 255, 0.32);
+}
+
+.handle:active {
+  transform: scale(0.93);
+}
+
+.panel {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 14px;
+  background: rgba(18, 20, 24, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6);
+  width: max-content;
+}
+
+.panelLeft {
+  right: 0;
+}
+
+.panelRight {
+  left: 0;
+}
+
+.panelBelow {
+  top: 46px;
+}
+
+.panelAbove {
+  bottom: 46px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.divider {
+  height: 1px;
+  background: rgba(255, 255, 255, 0.1);
+}

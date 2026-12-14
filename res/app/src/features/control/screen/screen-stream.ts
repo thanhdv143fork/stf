@@ -18,6 +18,7 @@ export interface ScreenBounds {
 export interface ScreenGeometry {
   rotation: number
   viewRotation?: number
+  fillScreen?: boolean
   bounds: ScreenBounds
   inputScaler?: ScalingCoordinator
 }
@@ -67,6 +68,7 @@ export interface ScreenStream extends FoldSwitchScreen {
   stop: () => void
   setAudioEnabled: (enabled: boolean) => void
   rotateViewBy: (delta: number) => void
+  setFillScreen: (fill: boolean) => void
 }
 
 interface BoundSize {
@@ -523,6 +525,7 @@ export function startScreenStream(options: ScreenStreamOptions): ScreenStream {
   let cssRotation = 0
   let viewRotation = 0
   let viewCssRotation = 0
+  let fillScreen = false
   let alwaysUpright = false
 
   function applyQuirks(banner: {quirks: {alwaysUpright: boolean}}) {
@@ -593,6 +596,18 @@ export function startScreenStream(options: ScreenStreamOptions): ScreenStream {
       cachedScreen.rotation !== screen.rotation
   }
 
+  function applyFillSize(sideways: boolean) {
+    root.classList.toggle('fill-screen', fillScreen)
+    if (fillScreen && sideways && root.offsetWidth > 0 && root.offsetHeight > 0) {
+      canvas.style.width = `${root.offsetHeight}px`
+      canvas.style.height = `${root.offsetWidth}px`
+    }
+    else {
+      canvas.style.width = ''
+      canvas.style.height = ''
+    }
+  }
+
   function applyDisplayTransform() {
     canvas.style.transform = `rotate(${cssRotation + viewCssRotation}deg)`
     const sideways = alwaysUpright ?
@@ -609,7 +624,17 @@ export function startScreenStream(options: ScreenStreamOptions): ScreenStream {
       }
     }
     positioner.style.transform = alwaysUpright ? `rotate(${-cssRotation}deg)` : ''
+    applyFillSize(sideways)
     maybeFlipLetterbox()
+  }
+
+  function setFillScreen(fill: boolean) {
+    if (stopped || fillScreen === fill) {
+      return
+    }
+    fillScreen = fill
+    screen.fillScreen = fill
+    applyDisplayTransform()
   }
 
   function rotateViewBy(delta: number) {
@@ -1387,6 +1412,12 @@ export function startScreenStream(options: ScreenStreamOptions): ScreenStream {
 
   function resize() {
     parentAspect = root.offsetWidth / root.offsetHeight
+    if (fillScreen) {
+      const sideways = alwaysUpright ?
+        isSideways(viewRotation) :
+        isSideways(screen.rotation) !== isSideways(viewRotation)
+      applyFillSize(sideways)
+    }
     maybeFlipLetterbox()
   }
 
@@ -1408,6 +1439,10 @@ export function startScreenStream(options: ScreenStreamOptions): ScreenStream {
   function stop() {
     stopped = true
     screen.viewRotation = 0
+    screen.fillScreen = false
+    root.classList.remove('fill-screen')
+    canvas.style.width = ''
+    canvas.style.height = ''
     root.classList.remove('revisioned-rotation')
     root.removeAttribute('data-screen-codec')
     closeHevc()
@@ -1429,7 +1464,7 @@ export function startScreenStream(options: ScreenStreamOptions): ScreenStream {
   resize()
 
   return {
-    checkEnabled, resize, retry, stop, setAudioEnabled, rotateViewBy
+    checkEnabled, resize, retry, stop, setAudioEnabled, rotateViewBy, setFillScreen
   , prepareFoldSwitch, acceptFoldSwitch, cancelFoldSwitch
   }
 }

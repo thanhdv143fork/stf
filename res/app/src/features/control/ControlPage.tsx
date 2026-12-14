@@ -752,7 +752,7 @@ function ControlSession() {
       <Box style={{flex: '1 1 0%', minHeight: 0}}>
         {basicMode || standalone ?
           <Box className='fill-height'>
-            <DeviceControlPanel key={sessionEpoch} device={device} control={control} standalone />
+            <DeviceControlPanel key={sessionEpoch} device={device} control={control} standalone mobile={basicMode} />
           </Box> :
           <ControlWorkspace key={sessionEpoch} device={device} control={control} />}
       </Box>
