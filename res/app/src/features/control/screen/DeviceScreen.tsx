@@ -150,11 +150,21 @@ export function DeviceScreen({
     streamRef.current = stream
 
     const debouncedCheck = debounce(() => stream.checkEnabled(), BOUNDS_DEBOUNCE_MS)
-    const observer = new ResizeObserver(() => {
+    const onResize = () => {
       stream.resize()
       debouncedCheck()
-    })
+    }
+    const observer = new ResizeObserver(onResize)
     observer.observe(root)
+
+    const orientationTimers: number[] = []
+    function orientationListener() {
+      onResize()
+      orientationTimers.push(window.setTimeout(onResize, 150))
+      orientationTimers.push(window.setTimeout(onResize, 350))
+    }
+    window.addEventListener('orientationchange', orientationListener)
+    window.visualViewport?.addEventListener('resize', onResize)
 
     function visibilityListener() {
       stream.checkEnabled()
@@ -162,6 +172,9 @@ export function DeviceScreen({
     document.addEventListener('visibilitychange', visibilityListener, false)
 
     return () => {
+      orientationTimers.forEach((timer) => window.clearTimeout(timer))
+      window.removeEventListener('orientationchange', orientationListener)
+      window.visualViewport?.removeEventListener('resize', onResize)
       observer.disconnect()
       debouncedCheck.cancel()
       document.removeEventListener('visibilitychange', visibilityListener, false)

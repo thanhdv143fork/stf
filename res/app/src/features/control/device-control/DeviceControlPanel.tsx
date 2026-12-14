@@ -118,7 +118,28 @@ export default function DeviceControlPanel({device, control, standalone, mobile 
     document.body.style.background = '#000'
     document.documentElement.style.overflow = 'hidden'
     document.body.style.overflow = 'hidden'
+    const resetScroll = () => {
+      window.scrollTo(0, 0)
+      document.documentElement.scrollTop = 0
+      document.body.scrollTop = 0
+    }
+    const timers: number[] = []
+    const onOrientationChange = () => {
+      resetScroll()
+      timers.push(window.setTimeout(resetScroll, 150))
+      timers.push(window.setTimeout(resetScroll, 350))
+    }
+    resetScroll()
+    window.addEventListener('orientationchange', onOrientationChange)
+    window.addEventListener('resize', resetScroll)
+    window.visualViewport?.addEventListener('resize', resetScroll)
+    window.visualViewport?.addEventListener('scroll', resetScroll)
     return () => {
+      timers.forEach((timer) => window.clearTimeout(timer))
+      window.removeEventListener('orientationchange', onOrientationChange)
+      window.removeEventListener('resize', resetScroll)
+      window.visualViewport?.removeEventListener('resize', resetScroll)
+      window.visualViewport?.removeEventListener('scroll', resetScroll)
       document.documentElement.style.background = prevHtmlBg
       document.body.style.background = prevBodyBg
       document.documentElement.style.overflow = prevHtmlOverflow
