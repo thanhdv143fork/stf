@@ -180,6 +180,14 @@ export function MobileControlOverlay({
     }
   }
 
+  const canRequestFullscreen = typeof document.documentElement.requestFullscreen === 'function'
+  const isStandalonePwa = Boolean(
+    window.matchMedia?.('(display-mode: standalone)').matches ||
+    window.matchMedia?.('(display-mode: fullscreen)').matches ||
+    (navigator as Navigator & {standalone?: boolean}).standalone === true
+  )
+  const showFullscreenButton = canRequestFullscreen || !isStandalonePwa
+
   const audioPlaying = audioAvailable && audioEnabled
   let audioLabel = t('Audio unavailable')
   if (audioAvailable) {
@@ -254,18 +262,20 @@ export function MobileControlOverlay({
                   </ActionIcon>
                 </Tooltip>
               )}
-              <Tooltip label={fullscreen ? t('Exit Fullscreen') : t('Fullscreen')}>
-                <ActionIcon
-                  size='lg'
-                  variant={fullscreen ? 'filled' : 'light'}
-                  color={fullscreen ? 'cyan' : 'gray'}
-                  aria-label={fullscreen ? t('Exit Fullscreen') : t('Fullscreen')}
-                  aria-pressed={fullscreen}
-                  onClick={toggleFullscreen}
-                >
-                  {fullscreen ? <IconMinimize size={18} /> : <IconMaximize size={18} />}
-                </ActionIcon>
-              </Tooltip>
+              {showFullscreenButton && (
+                <Tooltip label={fullscreen ? t('Exit Fullscreen') : t('Fullscreen')}>
+                  <ActionIcon
+                    size='lg'
+                    variant={fullscreen ? 'filled' : 'light'}
+                    color={fullscreen ? 'cyan' : 'gray'}
+                    aria-label={fullscreen ? t('Exit Fullscreen') : t('Fullscreen')}
+                    aria-pressed={fullscreen}
+                    onClick={toggleFullscreen}
+                  >
+                    {fullscreen ? <IconMinimize size={18} /> : <IconMaximize size={18} />}
+                  </ActionIcon>
+                </Tooltip>
+              )}
               <Tooltip label={fillScreen ? t('Fit Screen') : t('Fill Screen')}>
                 <ActionIcon
                   size='lg'

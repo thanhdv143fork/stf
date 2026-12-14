@@ -5,17 +5,6 @@ body,
   overscroll-behavior: none;
 }
 
-@media (display-mode: standalone), (display-mode: fullscreen) {
-  html {
-    height: 100vh;
-  }
-
-  body,
-  #root {
-    height: 100%;
-  }
-}
-
 body {
   margin: 0;
   background: var(--mantine-color-body);

@@ -112,11 +112,17 @@ export default function DeviceControlPanel({device, control, standalone, mobile 
     }
     const prevHtmlBg = document.documentElement.style.background
     const prevBodyBg = document.body.style.background
+    const prevHtmlOverflow = document.documentElement.style.overflow
+    const prevBodyOverflow = document.body.style.overflow
     document.documentElement.style.background = '#000'
     document.body.style.background = '#000'
+    document.documentElement.style.overflow = 'hidden'
+    document.body.style.overflow = 'hidden'
     return () => {
       document.documentElement.style.background = prevHtmlBg
       document.body.style.background = prevBodyBg
+      document.documentElement.style.overflow = prevHtmlOverflow
+      document.body.style.overflow = prevBodyOverflow
     }
   }, [mobile])
 
