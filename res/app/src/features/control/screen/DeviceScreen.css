@@ -83,6 +83,12 @@
 }
 
 .device-screen.rotated canvas.screen {
+  top: 50%;
+  left: 50%;
+  right: auto;
+  bottom: auto;
+  margin: 0;
+  translate: -50% -50%;
   width: 100%;
   height: auto;
 }

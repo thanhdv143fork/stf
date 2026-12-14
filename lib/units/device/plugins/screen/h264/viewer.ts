@@ -1,8 +1,11 @@
 const MAX_BUFFERED = 1024 * 1024
 const MAX_IN_FLIGHT = 3
+const MAX_AUDIO_IN_FLIGHT = 6
 // Periodic keys come only every 10 s (scrcpy default), so a viewer that
 // dropped frames asks for one once the link has drained.
 const KEY_CHECK_DELAY = 2500
+
+export const AUDIO_FRAME_KIND = 3
 
 export type H264ViewerIo = {
   send(data: string | Buffer): Promise<void>
@@ -12,17 +15,33 @@ export type H264ViewerIo = {
 
 export type H264FrameKind = 0 | 1 | 2
 
-// Wire format: text `h264 <json>`; binary [kind][Annex B], kind 0 = key,
-// 1 = delta, 2 = key after a discontinuity (browser resets its decoder).
+// Wire format: text `h264 <json>`, `audio <json>`, `audio unavailable`;
+// binary [kind][payload], kind 0 = video key, 1 = video delta,
+// 2 = video key after discontinuity (browser resets decoder), 3 = Opus audio.
 export function createH264Viewer(io: H264ViewerIo) {
   let waitingForKey = true
   let inFlight = 0
+  let audioInFlight = 0
+  let wantsAudio = false
   let keyCheck: ReturnType<typeof setTimeout> | null = null
 
   function send(data: string | Buffer) {
     inFlight++
     const settled = () => {
       inFlight--
+    }
+    try {
+      io.send(data).then(settled, settled)
+    }
+    catch {
+      settled()
+    }
+  }
+
+  function sendAudio(data: Buffer) {
+    audioInFlight++
+    const settled = () => {
+      audioInFlight--
     }
     try {
       io.send(data).then(settled, settled)
@@ -83,6 +102,25 @@ export function createH264Viewer(io: H264ViewerIo) {
       waitingForKey = false
       clearKeyCheck()
       send(Buffer.concat([Buffer.from([sendKind]), data]))
+    }
+    , audioHeader(json: string) {
+      send(`audio ${json}`)
+    }
+    , audioUnavailable() {
+      send('audio unavailable')
+    }
+    , setAudio(enabled: boolean) {
+      wantsAudio = enabled
+    }
+    , audioFrame(data: Buffer) {
+      if (!wantsAudio) {
+        return
+      }
+      if ((audioInFlight > 0 && io.bufferedAmount() > MAX_BUFFERED) ||
+          audioInFlight > MAX_AUDIO_IN_FLIGHT) {
+        return
+      }
+      sendAudio(Buffer.concat([Buffer.from([AUDIO_FRAME_KIND]), data]))
     }
     , reset() {
       waitingForKey = true

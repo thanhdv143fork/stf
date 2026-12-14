@@ -87,10 +87,9 @@ var builder = function(yargs: Argv) {
     })
     .option('lock-rotation', {
       describe: 'Whether to lock rotation when devices are being used. ' +
-        'Otherwise changing device orientation may not always work due to ' +
-        'sensitive sensors quickly or immediately reverting it back to the ' +
-        'physical orientation.'
+        'Negate with --no-lock-rotation.'
     , type: 'boolean'
+    , default: true
     })
     .option('mute-master', {
       describe: 'Whether to mute master volume.'

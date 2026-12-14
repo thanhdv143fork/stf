@@ -137,11 +137,17 @@ function makeProducer(adb: ReturnType<typeof fakeAdb>, overrides: Record<string,
   const events = {
     headers: [] as {codec: string; width: number; height: number}[]
     , frames: [] as {kind: number; data: Buffer}[]
+    , audioHeaders: [] as {codec: string; sampleRate: number; channels: number}[]
+    , audioFrames: [] as Buffer[]
+    , audioUnavailable: [] as string[]
     , unavailable: [] as string[]
     , stops: 0
   }
   producer.on('header', h => events.headers.push(h))
   producer.on('frame', (kind, data) => events.frames.push({kind, data}))
+  producer.on('audioHeader', h => events.audioHeaders.push(h))
+  producer.on('audioFrame', data => events.audioFrames.push(data))
+  producer.on('audioUnavailable', r => events.audioUnavailable.push(r))
   producer.on('unavailable', r => events.unavailable.push(r))
   producer.on('stop', () => events.stops++)
   return {producer, events, ensured}
@@ -185,10 +191,14 @@ describe('H264Producer', () => {
       'CLASSPATH=/data/local/tmp/stf-scrcpy-server.jar app_process / ' +
       'com.genymobile.scrcpy.Server 5.0.1 '))
     assert.ok(cmd.endsWith(
-      `scid=${scid} log_level=info tunnel_forward=true audio=false ` +
+      `scid=${scid} log_level=info tunnel_forward=true ` +
       'clipboard_autosync=false cleanup=false power_on=false ' +
       'send_device_meta=false max_size=1920 video_bit_rate=4000000 max_fps=60'))
-    assert.deepEqual(adb.opened, [`localabstract:scrcpy_${scid}`, `localabstract:scrcpy_${scid}`])
+    assert.deepEqual(adb.opened, [
+      `localabstract:scrcpy_${scid}`
+      , `localabstract:scrcpy_${scid}`
+      , `localabstract:scrcpy_${scid}`
+    ])
 
     const video = sock(adb, 0)
     const key = Buffer.from([0, 0, 0, 1, 0x65, 1])
@@ -223,11 +233,55 @@ describe('H264Producer', () => {
   // /proc/self/cmdline is longer than about 250 bytes; 234 measured fine.
   it('keeps the scrcpy-server command line within 240 bytes', async() => {
     const adb = fakeAdb()
-    const p = makeProducer(adb, {bitRate: 99999999, maxFps: 120})
+    const p = makeProducer(adb, {sdk: 28, bitRate: 99999999, maxFps: 120})
     producer = p.producer
     await producer.start(9999)
     const cmdline = String(adb.shells[0]).replace(/^CLASSPATH=\S+ /, '')
     assert.ok(cmdline.length <= 240, `${cmdline.length} bytes: ${cmdline}`)
+  })
+
+  it('streams Opus audio on SDK 30+ and skips config packets', async() => {
+    const adb = fakeAdb()
+    const p = makeProducer(adb, {sdk: 34})
+    producer = p.producer
+    await producer.start(1920)
+    const audio = sock(adb, 1)
+    const opusCodec = Buffer.from([0x6f, 0x70, 0x75, 0x73])
+    const opusCfg = Buffer.from('OpusHead')
+    const opusFrame = Buffer.from([0xfc, 0xaa, 0xbb])
+    audio.push(Buffer.concat([
+      opusCodec
+      , packet(1n << 62n, opusCfg)
+      , packet(20000n, opusFrame)
+    ]))
+    await flush()
+    assert.deepEqual(p.events.audioHeaders, [{codec: 'opus', sampleRate: 48000, channels: 2}])
+    assert.deepEqual(p.events.audioFrames, [opusFrame])
+    assert.equal(p.events.audioUnavailable.length, 0)
+  })
+
+  it('disables audio on SDK below 30 and opens only video and control sockets', async() => {
+    const adb = fakeAdb()
+    const p = makeProducer(adb, {sdk: 29})
+    producer = p.producer
+    await producer.start(1920)
+    assert.ok(String(adb.shells[0]).includes('audio=false'))
+    assert.equal(adb.opened.length, 2)
+    assert.equal(p.events.audioUnavailable.length, 1)
+  })
+
+  it('keeps video running when the audio socket reports unavailable or closes', async() => {
+    const adb = fakeAdb()
+    const p = makeProducer(adb, {sdk: 34})
+    producer = p.producer
+    await producer.start(1920)
+    sock(adb, 0).push(streamStart())
+    sock(adb, 1).push(Buffer.from([0, 0, 0, 0])) // codec id 0 = audio disabled
+    await flush()
+    assert.equal(p.events.frames.length, 1)
+    assert.equal(p.events.audioUnavailable.length, 1)
+    assert.equal(p.events.stops, 0)
+    assert.equal(p.events.unavailable.length, 0)
   })
 
   it('rate-limits keyframe requests to one per second', async() => {
@@ -237,7 +291,7 @@ describe('H264Producer', () => {
     producer = p.producer
     producer.requestKeyframe() // not started: no-op
     await producer.start(1920)
-    const control = sock(adb, 1)
+    const control = sock(adb, 2)
 
     producer.requestKeyframe()
     assert.deepEqual(control.written, [Buffer.from([0x11])])
@@ -252,7 +306,7 @@ describe('H264Producer', () => {
     const p = makeProducer(adb)
     producer = p.producer
     await producer.start(1920)
-    const control = sock(adb, 1)
+    const control = sock(adb, 2)
 
     producer.requestKeyframe()
     await clock.tickAsync(400)
@@ -274,7 +328,7 @@ describe('H264Producer', () => {
     const p = makeProducer(adb)
     producer = p.producer
     await producer.start(1920)
-    const control = sock(adb, 1)
+    const control = sock(adb, 2)
     producer.requestKeyframe()
     producer.requestKeyframe()
     const stopped = producer.stop()
@@ -315,12 +369,12 @@ describe('H264Producer', () => {
     assert.equal(p.events.unavailable.length, 0)
     await clock.tickAsync(1000)
     assert.equal(adb.shells.filter(c => !Array.isArray(c)).length, 2)
-    sock(adb, 2).push(null)
+    sock(adb, 3).push(null)
     await clock.tickAsync(0)
     assert.equal(p.events.unavailable.length, 0)
     await clock.tickAsync(5000)
     assert.equal(adb.shells.filter(c => !Array.isArray(c)).length, 3)
-    sock(adb, 4).push(Buffer.from([0, 0, 0, 0, 1])) // codec id 1 → error
+    sock(adb, 6).push(Buffer.from([0, 0, 0, 0, 1])) // codec id 1 → error
     await clock.tickAsync(0)
     assert.equal(p.events.unavailable.length, 1)
     assert.equal(producer.available, false)
@@ -338,14 +392,14 @@ describe('H264Producer', () => {
     await clock.tickAsync(1000)
     sock(adb2, 0).push(null)
     await clock.tickAsync(5000)
-    sock(adb2, 2).push(streamStart())
+    sock(adb2, 3).push(streamStart())
     await clock.tickAsync(0)
     assert.equal(p2.events.headers.length, 1)
     assert.equal(p2.events.unavailable.length, 0)
     assert.equal(producer.available, true)
 
     // the first frame reset the count: the next failure retries after 1 s
-    sock(adb2, 2).push(null)
+    sock(adb2, 3).push(null)
     await clock.tickAsync(1000)
     assert.equal(p2.events.unavailable.length, 0)
     assert.equal(adb2.shells.filter(c => !Array.isArray(c)).length, 4)
@@ -357,12 +411,12 @@ describe('H264Producer', () => {
     const p = makeProducer(adb)
     producer = p.producer
     await producer.start(1920)
-    for (const [i, retry] of [[0, 1000], [2, 5000]] as const) {
+    for (const [i, retry] of [[0, 1000], [3, 5000]] as const) {
       sock(adb, i).push(configOnly())
       await clock.tickAsync(6000)
       await clock.tickAsync(retry)
     }
-    sock(adb, 4).push(configOnly())
+    sock(adb, 6).push(configOnly())
     await clock.tickAsync(6000)
     assert.equal(p.events.headers.length, 3)
     assert.equal(p.events.frames.length, 0)
@@ -406,13 +460,13 @@ describe('H264Producer', () => {
       const {adb, p} = await streaming()
       sock(adb, 0).push(null)
       await clock!.tickAsync(1000)
-      sock(adb, 2).push(streamStart())
+      sock(adb, 3).push(streamStart())
       await clock!.tickAsync(0)
       assert.equal(p.events.frames.length, 2)
       await clock!.tickAsync(30000)
       assert.equal(p.events.unavailable.length, 0)
 
-      sock(adb, 2).push(null)
+      sock(adb, 3).push(null)
       await clock!.tickAsync(5999)
       assert.equal(p.events.unavailable.length, 0)
       await clock!.tickAsync(1)
@@ -568,8 +622,8 @@ describe('H264Producer', () => {
     const started = producer.start(1920)
     await clock.tickAsync(300)
     await started
-    assert.equal(adb.opened.length, 4)
-    assert.equal(adb.sockets.length, 2)
+    assert.equal(adb.opened.length, 5)
+    assert.equal(adb.sockets.length, 3)
   })
 
   it('keeps retrying openLocal on a slow device until the start budget runs out', async() => {
@@ -584,7 +638,7 @@ describe('H264Producer', () => {
     const started = producer.start(1920)
     await clock.tickAsync(4000)
     await started
-    assert.equal(adb.sockets.length, 2)
+    assert.equal(adb.sockets.length, 3)
     assert.equal(p.events.stops, 0, 'the slow start counted no failure')
   })
 
@@ -768,7 +822,7 @@ describe('H264Producer', () => {
     assert.ok(starts[1]!.includes('max_size=1280'))
     assert.notEqual(scidOf(starts[0]!), scidOf(starts[1]!))
     assert.equal(p.ensured.count, 2)
-    sock(adb, 2).push(streamStart())
+    sock(adb, 3).push(streamStart())
     await flush()
     assert.equal(p.events.headers.length, 2)
     assert.equal(p.events.unavailable.length, 0)

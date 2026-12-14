@@ -102,10 +102,9 @@ var builder = function(yargs: Argv) {
     })
     .option('lock-rotation', {
       describe: 'Whether to lock rotation when devices are being used. ' +
-        'Otherwise changing device orientation may not always work due to ' +
-        'sensitive sensors quickly or immediately reverting it back to the ' +
-        'physical orientation.'
+        'Negate with --no-lock-rotation.'
     , type: 'boolean'
+    , default: true
     })
     .option('max-port', {
       describe: 'Highest port number for device workers to use.'
@@ -341,7 +340,7 @@ var handler = function(argv: CommandArgv<typeof builder, {serial: (string | numb
       .concat(argv.connectPush.reduce<CliArg[]>(function(all, val) {
         return all.concat(['--connect-push', val])
       }, []))
-      .concat(argv.lockRotation ? ['--lock-rotation'] : [])
+      .concat(!argv.lockRotation ? ['--no-lock-rotation'] : [])
       .concat(typeof argv.screenH264KeyframeInterval === 'number' ?
         ['--screen-h264-keyframe-interval', argv.screenH264KeyframeInterval] : [])
       .concat(argv.screenAccessApiUrl && argv.screenAccessOrigin ?

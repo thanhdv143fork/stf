@@ -6,8 +6,13 @@ import {
   , IconDeviceMobileRotated
   , IconEye
   , IconEyeOff
+  , IconHeadphones
+  , IconHeadphonesOff
   , IconRotate
   , IconRotateClockwise
+  , IconVolume
+  , IconVolume2
+  , IconVolume3
   , IconX
 } from '@tabler/icons-react'
 import type {Device} from '@/core/devices/types'
@@ -75,6 +80,8 @@ function DeviceNameMenu({device, actions}: {device: Device, actions: DeviceActio
 
 export function DeviceToolbar({
   device, actions, showScreen, onToggleScreen, readOnly = false, postureButtons
+  , audioAvailable = false, audioEnabled = false, onToggleAudio, onVolumeKey
+  , viewRotation = 0, onRotateView
 }: {
   device: Device
   actions: DeviceActions
@@ -82,13 +89,25 @@ export function DeviceToolbar({
   showScreen: boolean
   onToggleScreen: () => void
   postureButtons?: ReactNode
+  audioAvailable?: boolean
+  audioEnabled?: boolean
+  onToggleAudio?: () => void
+  onVolumeKey?: (key: 'mute' | 'volume_down' | 'volume_up') => void
+  viewRotation?: number
+  onRotateView?: (delta: number) => void
 }) {
   const {t} = useTranslation()
   const rotationSuffix = actions.rotation === null ? '' :
     ` (${t('Current rotation:')} ${actions.rotation}°)`
+  const viewRotationSuffix = viewRotation === 0 ? '' : ` (${viewRotation}°)`
   const rotationDisabled = readOnly || actions.rotationDisabled
   const rightButtons = postureButtons ? classes.rightButtonsWithPosture : classes.rightButtons
   const stopAdb = canStopAdbTunnel(device, matchesAdbReservation(device, actions.activeAdbReservations))
+  const audioPlaying = audioAvailable && audioEnabled
+  let audioLabel = t('Audio unavailable')
+  if (audioAvailable) {
+    audioLabel = audioEnabled ? t('Mute Audio') : t('Unmute Audio')
+  }
 
   return (
     <div className={`${classes.toolbar} stf-vnc-navbar`}>
@@ -123,31 +142,83 @@ export function DeviceToolbar({
           </Tooltip>
         </ActionIcon.Group>
         <ActionIcon.Group>
-          <Tooltip label={t('Rotate Left')} position='bottom'>
+          <Tooltip label={`${t('Rotate Left')}${viewRotationSuffix}`} position='bottom'>
             <ActionIcon
               size='md'
-              variant='default'
-              disabled={rotationDisabled}
+              variant={viewRotation !== 0 ? 'light' : 'default'}
+              disabled={!onRotateView && rotationDisabled}
               aria-label={t('Rotate Left')}
-              onClick={() => actions.rotateBy(90)}
+              onClick={() => (onRotateView ? onRotateView(-90) : actions.rotateBy(90))}
             >
               <IconRotate size={16} />
             </ActionIcon>
           </Tooltip>
-          <Tooltip label={t('Rotate Right')} position='bottom'>
+          <Tooltip label={`${t('Rotate Right')}${viewRotationSuffix}`} position='bottom'>
             <ActionIcon
               size='md'
-              variant='default'
-              disabled={rotationDisabled}
+              variant={viewRotation !== 0 ? 'light' : 'default'}
+              disabled={!onRotateView && rotationDisabled}
               aria-label={t('Rotate Right')}
-              onClick={() => actions.rotateBy(-90)}
+              onClick={() => (onRotateView ? onRotateView(90) : actions.rotateBy(-90))}
             >
               <IconRotateClockwise size={16} />
             </ActionIcon>
           </Tooltip>
         </ActionIcon.Group>
         {postureButtons}
+        {onVolumeKey && (
+          <ActionIcon.Group>
+            <Tooltip label={t('Mute')} position='bottom'>
+              <ActionIcon
+                size='md'
+                variant='default'
+                disabled={readOnly}
+                aria-label={t('Mute')}
+                onClick={() => onVolumeKey('mute')}
+              >
+                <IconVolume3 size={16} />
+              </ActionIcon>
+            </Tooltip>
+            <Tooltip label={t('Volume Down')} position='bottom'>
+              <ActionIcon
+                size='md'
+                variant='default'
+                disabled={readOnly}
+                aria-label={t('Volume Down')}
+                onClick={() => onVolumeKey('volume_down')}
+              >
+                <IconVolume2 size={16} />
+              </ActionIcon>
+            </Tooltip>
+            <Tooltip label={t('Volume Up')} position='bottom'>
+              <ActionIcon
+                size='md'
+                variant='default'
+                disabled={readOnly}
+                aria-label={t('Volume Up')}
+                onClick={() => onVolumeKey('volume_up')}
+              >
+                <IconVolume size={16} />
+              </ActionIcon>
+            </Tooltip>
+          </ActionIcon.Group>
+        )}
         <Divider orientation='vertical' />
+        {onToggleAudio && (
+          <Tooltip label={audioLabel} position='bottom'>
+            <ActionIcon
+              size='md'
+              variant={audioPlaying ? 'filled' : 'light'}
+              color={audioPlaying ? 'teal' : 'gray'}
+              disabled={!audioAvailable}
+              aria-label={audioLabel}
+              aria-pressed={audioPlaying}
+              onClick={onToggleAudio}
+            >
+              {audioPlaying ? <IconHeadphones size={16} /> : <IconHeadphonesOff size={16} />}
+            </ActionIcon>
+          </Tooltip>
+        )}
         </>}
         <Tooltip label={showScreen ? t('Hide Screen') : t('Show Screen')} position='bottom'>
           <ActionIcon

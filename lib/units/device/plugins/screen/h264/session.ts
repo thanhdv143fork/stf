@@ -2,7 +2,7 @@ import type EventEmitter from 'eventemitter3'
 
 import BroadcastSet from '../util/broadcastset.js'
 import type {AndroidDisplayTarget} from '../../../../../types/android-display.js'
-import type {H264FrameKind, H264Header} from './producer.js'
+import type {H264AudioHeader, H264FrameKind, H264Header} from './producer.js'
 
 // Restart scrcpy only when the long side of the viewer changes this much
 const RESIZE_THRESHOLD = 0.2
@@ -14,6 +14,9 @@ export interface H264Client {
   start(banner: string): void
   header(json: string): void
   frame(kind: H264FrameKind, data: Buffer): void
+  audioHeader?(json: string): void
+  audioFrame?(data: Buffer): void
+  audioUnavailable?(): void
   unavailable(): void
   displays?(): void
 }
@@ -21,6 +24,9 @@ export interface H264Client {
 type ProducerEvents = {
   header: (h: H264Header) => void
   frame: (kind: H264FrameKind, data: Buffer) => void
+  audioHeader: (h: H264AudioHeader) => void
+  audioFrame: (data: Buffer) => void
+  audioUnavailable: (reason: string) => void
   unavailable: (reason: string) => void
   stop: () => void
 }
@@ -61,6 +67,8 @@ export function createH264Session({producer, display, enabled, log}: H264Session
   const set = new BroadcastSet<H264Client>()
   let banner: string | null = null
   let header: string | null = null
+  let audioHeader: string | null = null
+  let audioUnavailable = false
   // long side of the latest viewer size, 0 until one is known
   let wantedSize = 0
   // long side scrcpy was started with, null while it is not
@@ -124,10 +132,34 @@ export function createH264Session({producer, display, enabled, log}: H264Session
     }
   })
 
+  producer.on('audioHeader', h => {
+    audioHeader = JSON.stringify(h)
+    audioUnavailable = false
+    for (const client of set.values()) {
+      client?.audioHeader?.(audioHeader)
+    }
+  })
+
+  producer.on('audioFrame', data => {
+    for (const client of set.values()) {
+      client?.audioFrame?.(data)
+    }
+  })
+
+  producer.on('audioUnavailable', () => {
+    audioHeader = null
+    audioUnavailable = true
+    for (const client of set.values()) {
+      client?.audioUnavailable?.()
+    }
+  })
+
   // Also emitted between retries: the stream is gone, the viewers are not.
   producer.on('stop', () => {
     banner = null
     header = null
+    audioHeader = null
+    audioUnavailable = false
   })
 
   producer.on('unavailable', reason => {
@@ -145,6 +177,12 @@ export function createH264Session({producer, display, enabled, log}: H264Session
     if (banner && header) {
       client.start(banner)
       client.header(header)
+    }
+    if (audioHeader) {
+      client.audioHeader?.(audioHeader)
+    }
+    else if (audioUnavailable) {
+      client.audioUnavailable?.()
     }
   })
 
@@ -166,6 +204,8 @@ export function createH264Session({producer, display, enabled, log}: H264Session
     runningSize = null
     banner = null
     header = null
+    audioHeader = null
+    audioUnavailable = false
     log.info('Stopping H.264 screen, no viewers left')
     producer.stop().catch(err => log.warn('Unable to stop H.264 screen: %s', err))
   })

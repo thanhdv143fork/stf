@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {
-  ScrcpyVideoParser, h264CodecString, RESET_VIDEO
+  ScrcpyAudioParser, ScrcpyVideoParser, SCRCPY_AUDIO_CODEC_OPUS, h264CodecString, RESET_VIDEO
 } from '../../lib/units/device/plugins/screen/h264/protocol.js'
 
 function header(flags: bigint, size: number) {
@@ -116,5 +116,47 @@ describe('h264CodecString', () => {
 describe('RESET_VIDEO', () => {
   it('is the scrcpy reset byte', () => {
     assert.deepEqual(RESET_VIDEO, Buffer.from([0x11]))
+  })
+})
+
+describe('ScrcpyAudioParser', () => {
+  it('parses Opus codec id, config packet, and audio frames byte by byte', () => {
+    const codec = Buffer.from([0x6f, 0x70, 0x75, 0x73])
+    const cfg = Buffer.from('OpusHead')
+    const frame = Buffer.from([0xfc, 0x01, 0x02])
+    const stream = Buffer.concat([
+      codec
+      , header(1n << 62n, cfg.length), cfg
+      , header(40000n, frame.length), frame
+    ])
+    const parser = new ScrcpyAudioParser()
+    const codecs: number[] = []
+    const packets: {config: boolean; pts: bigint; data: Buffer}[] = []
+    parser.on('codec', id => codecs.push(id))
+    parser.on('packet', p => packets.push(p))
+    parser.on('unavailable', id => assert.fail(`unexpected unavailable ${id}`))
+    parser.on('error', e => assert.fail(e.message))
+    for (const byte of stream) {
+      parser.push(Buffer.from([byte]))
+    }
+    assert.deepEqual(codecs, [SCRCPY_AUDIO_CODEC_OPUS])
+    assert.equal(packets.length, 2)
+    assert.equal(packets[0]!.config, true)
+    assert.deepEqual(packets[0]!.data, cfg)
+    assert.equal(packets[1]!.config, false)
+    assert.equal(packets[1]!.pts, 40000n)
+    assert.deepEqual(packets[1]!.data, frame)
+  })
+
+  it('emits unavailable for disabled/error codec ids 0 and 1', () => {
+    for (const id of [0, 1]) {
+      const parser = new ScrcpyAudioParser()
+      const unavailable: number[] = []
+      parser.on('unavailable', v => unavailable.push(v))
+      const b = Buffer.alloc(4)
+      b.writeUInt32BE(id)
+      parser.push(b)
+      assert.deepEqual(unavailable, [id])
+    }
   })
 })

@@ -74,7 +74,10 @@ export function bindScreenTouch(options: ScreenTouchOptions): () => void {
   }
 
   function scale(x: number, y: number) {
-    return (screen.inputScaler ?? scaler).coords(screen.bounds.w, screen.bounds.h, x, y, screen.rotation)
+    const effectiveRotation = ((screen.rotation - (screen.viewRotation ?? 0)) % 360 + 360) % 360
+    return (screen.inputScaler ?? scaler).coords(
+      screen.bounds.w, screen.bounds.h, x, y, effectiveRotation
+    )
   }
 
   function mouseMoveListener(e: MouseEvent) {

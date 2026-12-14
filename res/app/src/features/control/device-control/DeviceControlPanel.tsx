@@ -9,7 +9,7 @@ import {
 import {useTranslation} from '@/core/i18n'
 import {notifyFailure} from '@/ui/notify'
 import type {FoldablePostureMode} from '../../../../../../lib/types/android-display'
-import {DeviceScreen} from '../screen/DeviceScreen'
+import {DeviceScreen, type ScreenAudioControl} from '../screen/DeviceScreen'
 import type {AndroidDisplayState, FoldSwitchScreen} from '../screen/screen-stream'
 import type {PaneProps} from '../types'
 import {DeviceContextMenu} from './DeviceContextMenu'
@@ -36,6 +36,9 @@ interface PostureRequest {
 export default function DeviceControlPanel({device, control, standalone}: PaneProps & {standalone?: boolean}) {
   const {t} = useTranslation()
   const [showScreen, setShowScreen] = useState(true)
+  const [audioAvailable, setAudioAvailable] = useState(false)
+  const [audioEnabled, setAudioEnabled] = useState(false)
+  const [viewRotation, setViewRotation] = useState(0)
   const [dragOver, setDragOver] = useState(false)
   const [androidDisplay, setAndroidDisplay] = useState<AndroidDisplayState | null>(null)
   const [androidInputRevision, setAndroidInputRevision] = useState<string | null>(null)
@@ -43,6 +46,7 @@ export default function DeviceControlPanel({device, control, standalone}: PanePr
   const [postureRequest, setPostureRequest] = useState<PostureRequest | null>(null)
   const activeRequest = useRef(postureRequest)
   const foldSwitchRef = useRef<FoldSwitchScreen>(null)
+  const audioRef = useRef<ScreenAudioControl>(null)
   const ios = device.platform === 'iOS'
   const posturePending = postureRequest?.control === control
   const postureReady = androidInputRevision === androidDisplay?.selected.revision
@@ -79,6 +83,23 @@ export default function DeviceControlPanel({device, control, standalone}: PanePr
     clearTimeout(activeRequest.current?.timer)
     activeRequest.current = null
   }, [])
+
+  const toggleAudio = useCallback(() => {
+    const next = !audioEnabled
+    setAudioEnabled(next)
+    audioRef.current?.setAudioEnabled(next)
+  }, [audioEnabled])
+
+  const rotateView = useCallback((delta: number) => {
+    setViewRotation((current) => ((current + delta) % 360 + 360) % 360)
+    audioRef.current?.rotateViewBy(delta)
+  }, [])
+
+  const pressVolumeKey = useCallback((key: 'mute' | 'volume_down' | 'volume_up') => {
+    if (!control.readOnly) {
+      control.keyPress(key)
+    }
+  }, [control])
 
   useControlHotkeys(control, actions, ios, control.readOnly)
 
@@ -169,8 +190,12 @@ export default function DeviceControlPanel({device, control, standalone}: PanePr
   )
 
   const stage = (
-    <DeviceContextMenu device={device} control={control} rotationActions={actions}
-      onStopUsing={() => actions.stopUsing(device)}>
+    <DeviceContextMenu
+      device={device}
+      control={control}
+      rotationActions={{rotateBy: delta => rotateView(-delta), rotationDisabled: false}}
+      onStopUsing={() => actions.stopUsing(device)}
+    >
       <div
         className={`${classes.stage} ${dragOver ? `${classes.dragover} dragover` : ''}`}
         onDragOver={onDragOver}
@@ -186,7 +211,9 @@ export default function DeviceControlPanel({device, control, standalone}: PanePr
           onAndroidDisplayChange={updateAndroidDisplay}
           onAndroidInputReady={updateAndroidInput}
           onFoldSwitchInterrupted={finishPostureRequest}
+          onAudioAvailable={setAudioAvailable}
           foldSwitchRef={foldSwitchRef}
+          audioRef={audioRef}
         />
       </div>
     </DeviceContextMenu>
@@ -208,6 +235,12 @@ export default function DeviceControlPanel({device, control, standalone}: PanePr
         readOnly={control.readOnly}
         showScreen={showScreen}
         postureButtons={postureButtons}
+        audioAvailable={audioAvailable}
+        audioEnabled={audioEnabled}
+        onToggleAudio={toggleAudio}
+        onVolumeKey={pressVolumeKey}
+        viewRotation={viewRotation}
+        onRotateView={rotateView}
         onToggleScreen={() => setShowScreen((value) => !value)}
       />
       {stage}

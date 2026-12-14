@@ -1,6 +1,7 @@
 import EventEmitter from 'eventemitter3'
 
 export const RESET_VIDEO = Buffer.from([0x11])
+export const SCRCPY_AUDIO_CODEC_OPUS = 0x6f707573
 
 const CODEC_BYTES = 4
 const HEADER_BYTES = 12
@@ -17,10 +18,23 @@ export interface VideoPacket {
   data: Buffer
 }
 
+export interface AudioPacket {
+  config: boolean
+  pts: bigint
+  data: Buffer
+}
+
 type Events = {
   codec: (id: number) => void
   session: (s: {width: number; height: number}) => void
   packet: (p: VideoPacket) => void
+  error: (e: Error) => void
+}
+
+type AudioEvents = {
+  codec: (id: number) => void
+  packet: (p: AudioPacket) => void
+  unavailable: (id: number) => void
   error: (e: Error) => void
 }
 
@@ -104,6 +118,83 @@ export class ScrcpyVideoParser extends EventEmitter.EventEmitter<Events> {
         const data = Buffer.from(this.take(this.size))
         this.state = 'header'
         this.emit('packet', {config: this.config, key: this.key, pts: this.pts, data})
+        return true
+      }
+      default:
+        return false
+    }
+  }
+}
+
+/**
+ * Parses the scrcpy v5 audio socket (no dummy byte on the second socket).
+ * Layout: u32 codec id (0 = disabled, 1 = error, 0x6f707573 = 'opus'), then
+ * repeated 12-byte headers: u64 flags|pts + u32 size followed by payload bytes.
+ */
+export class ScrcpyAudioParser extends EventEmitter.EventEmitter<AudioEvents> {
+  private buffer: Buffer = Buffer.alloc(0)
+  private state: State = 'codec'
+  private config = false
+  private pts = 0n
+  private size = 0
+
+  push(chunk: Buffer): void {
+    if (this.state === 'failed') {
+      return
+    }
+    this.buffer = this.buffer.length ? Buffer.concat([this.buffer, chunk]) : chunk
+    while (this.step()) { /* consume as much as possible */ }
+    if (this.buffer.length === 0) {
+      this.buffer = Buffer.alloc(0)
+    }
+  }
+
+  private take(n: number): Buffer {
+    const out = this.buffer.subarray(0, n)
+    this.buffer = this.buffer.subarray(n)
+    return out
+  }
+
+  private step(): boolean {
+    switch (this.state) {
+      case 'codec': {
+        if (this.buffer.length < CODEC_BYTES) {
+          return false
+        }
+        const id = this.take(CODEC_BYTES).readUInt32BE(0)
+        if (id === 0 || id === 1) {
+          this.state = 'failed'
+          this.emit('unavailable', id)
+          return false
+        }
+        this.state = 'header'
+        this.emit('codec', id)
+        return true
+      }
+      case 'header': {
+        if (this.buffer.length < HEADER_BYTES) {
+          return false
+        }
+        const h = this.take(HEADER_BYTES)
+        const flags = h.readBigUInt64BE(0)
+        this.config = (flags & CONFIG_BIT) !== 0n
+        this.pts = flags & PTS_MASK
+        this.size = h.readUInt32BE(8)
+        if (this.size > MAX_PAYLOAD) {
+          this.state = 'failed'
+          this.emit('error', new Error(`scrcpy audio packet too large (${this.size} bytes)`))
+          return false
+        }
+        this.state = 'payload'
+        return true
+      }
+      case 'payload': {
+        if (this.buffer.length < this.size) {
+          return false
+        }
+        const data = Buffer.from(this.take(this.size))
+        this.state = 'header'
+        this.emit('packet', {config: this.config, pts: this.pts, data})
         return true
       }
       default:

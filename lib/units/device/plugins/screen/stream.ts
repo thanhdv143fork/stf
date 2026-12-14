@@ -121,6 +121,8 @@ export function handleScreenConnection(
   let sendingFrame = false
   // set by `h264`, cleared by `jpeg` or when H.264 becomes unavailable
   let wantsH264 = false
+  let wantsAudio = false
+  let activeViewer: ReturnType<typeof createH264Viewer> | null = null
   // the projection last asked for, replayed when switching streams
   let lastSize: {width: number; height: number; revision: string | undefined} | null = null
   // lastSize went to H.264 only: minicap still needs it when this client joins JPEG
@@ -269,10 +271,15 @@ export function handleScreenConnection(
     , bufferedAmount: () => ws.bufferedAmount ?? 0
     , requestKeyframe: () => session.requestKeyframe()
     })
+    viewer.setAudio(wantsAudio)
+    activeViewer = viewer
     session.set.insert(id, {
       start: banner => sendText('start ' + banner)
     , header: json => viewer.header(json)
     , frame: (kind, data) => viewer.frame(kind, data)
+    , audioHeader: json => viewer.audioHeader(json)
+    , audioFrame: data => viewer.audioFrame(data)
+    , audioUnavailable: () => viewer.audioUnavailable()
     , unavailable: () => {
         // the session already dropped this viewer: move it to minicap here,
         // the browser only answers with `jpeg`
@@ -286,6 +293,9 @@ export function handleScreenConnection(
     const onRemove = (removed: string) => {
       if (removed === id) {
         session.set.off('remove', onRemove)
+        if (activeViewer === viewer) {
+          activeViewer = null
+        }
         viewer.dispose()
       }
     }
@@ -327,6 +337,19 @@ export function handleScreenConnection(
     case 'jpeg':
       wantsH264 = false
       h264?.set.remove(id)
+      return
+    case 'audio on':
+      wantsAudio = true
+      if (activeViewer) {
+        activeViewer.setAudio(true)
+      }
+      else if (broadcastSet.get(id)) {
+        sendText('audio unavailable')
+      }
+      return
+    case 'audio off':
+      wantsAudio = false
+      activeViewer?.setAudio(false)
       return
     }
     const match = /^(on|off|(size) (?:([a-z0-9-]{1,64}) )?(\d+)x(\d+))$/.exec(text)

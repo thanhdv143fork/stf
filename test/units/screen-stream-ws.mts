@@ -1014,6 +1014,44 @@ describe('H.264 screen negotiation', function() {
     // operators read start and stop of scrcpy-server from the provider log
     expect(log.info.calledWith('Stopping H.264 screen, no viewers left')).to.be.true
   })
+
+  it('forwards Opus audio only to viewers that sent audio on', function() {
+    const {producer, connect} = setup()
+    const listening = connect()
+    const muted = connect()
+    for (const ws of [listening, muted]) {
+      ws.emit('message', 'h264')
+      ws.emit('message', 'on')
+      ws.emit('message', 'size 1000x500')
+    }
+
+    producer.emit('audioHeader', {codec: 'opus', sampleRate: 48000, channels: 2})
+    expect(listening.sent).to.include('audio {"codec":"opus","sampleRate":48000,"channels":2}')
+    expect(muted.sent).to.include('audio {"codec":"opus","sampleRate":48000,"channels":2}')
+
+    // Before `audio on`, neither viewer gets audio frames
+    const opus1 = Buffer.from([0xfc, 1, 2])
+    producer.emit('audioFrame', opus1)
+    expect(listening.sent.filter(m => Buffer.isBuffer(m))).to.have.lengthOf(0)
+    expect(muted.sent.filter(m => Buffer.isBuffer(m))).to.have.lengthOf(0)
+
+    // Enable audio for one viewer only
+    listening.emit('message', 'audio on')
+    const opus2 = Buffer.from([0xfc, 3, 4])
+    producer.emit('audioFrame', opus2)
+    expect(listening.sent.filter(m => Buffer.isBuffer(m)))
+      .to.deep.equal([Buffer.concat([Buffer.from([3]), opus2])])
+    expect(muted.sent.filter(m => Buffer.isBuffer(m))).to.have.lengthOf(0)
+
+    // Disable audio again
+    listening.emit('message', 'audio off')
+    producer.emit('audioFrame', Buffer.from([0xfc, 5, 6]))
+    expect(listening.sent.filter(m => Buffer.isBuffer(m))).to.have.lengthOf(1)
+
+    // Audio unavailability notifies viewers
+    producer.emit('audioUnavailable', 'disabled')
+    expect(listening.sent).to.include('audio unavailable')
+  })
 })
 
 describe('display polling with H.264 viewers', function() {

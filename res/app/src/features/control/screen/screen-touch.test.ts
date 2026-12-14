@@ -97,3 +97,43 @@ it('resets a held mouse gesture on window blur or unbind', () => {
     unbind()
   }
 })
+
+it('maps touch coordinates accurately when web viewRotation is 90, 180, or 270', () => {
+  const root = document.createElement('div')
+  Object.defineProperties(root, {offsetWidth: {value: 400}, offsetHeight: {value: 400}})
+  const control = {gestureStart: vi.fn(), gestureStop: vi.fn(), touchDown: vi.fn(), touchUp: vi.fn()
+    , touchMove: vi.fn(), touchCommit: vi.fn(), touchReset: vi.fn()}
+  const screen = {rotation: 0, viewRotation: 0, bounds: {x: 0, y: 0, w: 0, h: 0}}
+  const unbind = bindScreenTouch({
+    root, input: document.createElement('input')
+  , fingers: Array.from({length: 10}, () => document.createElement('span'))
+  , screen, scaler: scalingCoordinator(1000, 1000), control: control as unknown as Control
+  , singleTouch: false, screenSessionId: null
+  })
+  const tap = (pageX: number, pageY: number) => {
+    const down = new MouseEvent('mousedown', {cancelable: true})
+    Object.defineProperties(down, {pageX: {value: pageX}, pageY: {value: pageY}})
+    root.dispatchEvent(down)
+    document.dispatchEvent(new MouseEvent('mouseup'))
+    const call = control.touchDown.mock.calls.at(-1)!
+    return {xP: call[2] as number, yP: call[3] as number}
+  }
+  try {
+    // 90° CW web rotation: visual top-right (400, 0) maps to phone top-left (0, 0)
+    screen.viewRotation = 90
+    expect(tap(400, 0)).toEqual({xP: 0, yP: 0})
+    // 180° web rotation: visual bottom-right (400, 400) maps to phone top-left (0, 0)
+    screen.viewRotation = 180
+    expect(tap(400, 400)).toEqual({xP: 0, yP: 0})
+    // 270° CW (90° CCW) web rotation: visual bottom-left (0, 400) maps to phone top-left (0, 0)
+    screen.viewRotation = 270
+    expect(tap(0, 400)).toEqual({xP: 0, yP: 0})
+    // Device rotated 90° CCW + web rotated 90° CW cancels to 0°
+    screen.rotation = 90
+    screen.viewRotation = 90
+    expect(tap(0, 0)).toEqual({xP: 0, yP: 0})
+  }
+  finally {
+    unbind()
+  }
+})

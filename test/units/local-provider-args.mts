@@ -61,12 +61,18 @@ describe('stf local provider args', function() {
       expect(argv.screenH264BitRate).to.equal(4000000)
       expect(argv.screenH264MaxFps).to.equal(60)
       expect(argv.screenH264KeyframeInterval).to.be.undefined
+      expect(argv.lockRotation).to.equal(true)
     }
     finally {
       if (typeof saved === 'string') {
         process.env.STF_SCRCPY_SERVER = saved
       }
     }
+  })
+
+  it('locks rotation by default and honors --no-lock-rotation', function() {
+    expect(providerArgv(['emulator-5554']).lockRotation).to.equal(true)
+    expect(providerArgv(['--no-lock-rotation', 'emulator-5554']).lockRotation).to.equal(false)
   })
 })
 

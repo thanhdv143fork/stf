@@ -5,11 +5,16 @@ import EventEmitter from 'eventemitter3'
 import split from 'split'
 
 import type {ScrcpyResource} from '../../../../../types/device.js'
-import {ScrcpyVideoParser, h264CodecString, RESET_VIDEO} from './protocol.js'
+import {
+  ScrcpyAudioParser, ScrcpyVideoParser, SCRCPY_AUDIO_CODEC_OPUS, h264CodecString, RESET_VIDEO
+} from './protocol.js'
 import {withNoReorderVui} from './sps.js'
 
 export const SCRCPY_VERSION = '5.0.1'
 const MIN_SDK = 21
+const MIN_AUDIO_SDK = 30
+const AUDIO_SAMPLE_RATE = 48000
+const AUDIO_CHANNELS = 2
 const MAX_FAILURES = 3
 // retry delay after the 1st/2nd failure; the 3rd makes H.264 unavailable
 const BACKOFF = [1000, 5000, 30000]
@@ -32,9 +37,18 @@ export interface H264Header {
   height: number
 }
 
+export interface H264AudioHeader {
+  codec: 'opus'
+  sampleRate: number
+  channels: number
+}
+
 type Events = {
   header: (h: H264Header) => void
   frame: (kind: H264FrameKind, data: Buffer) => void
+  audioHeader: (h: H264AudioHeader) => void
+  audioFrame: (data: Buffer) => void
+  audioUnavailable: (reason: string) => void
   unavailable: (reason: string) => void
   stop: () => void
 }
@@ -69,6 +83,7 @@ interface Attempt {
   scid: string
   shell: Duplex | null
   video: Duplex | null
+  audio: Duplex | null
   control: Duplex | null
   watchdog: ReturnType<typeof setTimeout> | null
   done: boolean
@@ -264,19 +279,24 @@ export class H264Producer extends EventEmitter.EventEmitter<Events> {
     return null
   }
 
+  private audioEnabled(): boolean {
+    return this.deps.sdk >= MIN_AUDIO_SDK
+  }
+
   private command(scid: string): string {
     const {jar, bitRate, maxFps, keyframeInterval} = this.deps
     // Keep the command line short: Samsung's Android 9 encoder setup copies
     // /proc/self/cmdline into a stack buffer and aborts ("stack corruption
     // detected") past about 250 bytes (SM-A530F). So only options that differ
     // from the scrcpy 5.0.1 defaults: control, video_codec=h264, display_id=0,
-    // send_dummy_byte, send_stream_meta and send_frame_meta are defaults, and
-    // show_touches and stay_awake are off by default.
+    // audio=true, audio_codec=opus, audio_source=output, send_dummy_byte,
+    // send_stream_meta and send_frame_meta are defaults, and show_touches and
+    // stay_awake are off by default.
     const options = [
       `scid=${scid}`
     , 'log_level=info'
     , 'tunnel_forward=true'
-    , 'audio=false'
+    , ...(this.audioEnabled() ? [] : ['audio=false'])
     , 'clipboard_autosync=false'
       // cleanup=true makes scrcpy unlink the jar, the next start would fail
     , 'cleanup=false'
@@ -298,7 +318,7 @@ export class H264Producer extends EventEmitter.EventEmitter<Events> {
     const {adb, serial, jar, log} = this.deps
     const scid = crypto.randomInt(0, 0x80000000).toString(16).padStart(8, '0')
     const attempt: Attempt = {
-      scid, shell: null, video: null, control: null, watchdog: null, done: false
+      scid, shell: null, video: null, audio: null, control: null, watchdog: null, done: false
     , streaming: false
     }
     this.attempt = attempt
@@ -331,6 +351,19 @@ export class H264Producer extends EventEmitter.EventEmitter<Events> {
         return
       }
       this.readVideo(attempt, video)
+
+      if (this.audioEnabled()) {
+        const audio = await this.connect(attempt)
+        attempt.audio = audio
+        if (attempt.done) {
+          discard(audio)
+          return
+        }
+        this.readAudio(attempt, audio)
+      }
+      else {
+        this.emit('audioUnavailable', `SDK ${this.deps.sdk} is below ${MIN_AUDIO_SDK}`)
+      }
 
       const control = await this.connect(attempt)
       attempt.control = control
@@ -454,6 +487,55 @@ export class H264Producer extends EventEmitter.EventEmitter<Events> {
     this.watchEnd(attempt, video, 'video')
   }
 
+  private readAudio(attempt: Attempt, audio: Duplex) {
+    const parser = new ScrcpyAudioParser()
+    let audioDone = false
+    const dropAudio = (reason: string) => {
+      if (audioDone || attempt.done) {
+        return
+      }
+      audioDone = true
+      if (attempt.audio === audio) {
+        attempt.audio = null
+      }
+      discard(audio)
+      this.deps.log.debug('scrcpy audio unavailable: %s', reason)
+      this.emit('audioUnavailable', reason)
+    }
+
+    parser.on('codec', id => {
+      if (attempt.done || audioDone) {
+        return
+      }
+      if (id !== SCRCPY_AUDIO_CODEC_OPUS) {
+        dropAudio(`unsupported audio codec id 0x${id.toString(16)}`)
+        return
+      }
+      this.emit('audioHeader', {
+        codec: 'opus'
+      , sampleRate: AUDIO_SAMPLE_RATE
+      , channels: AUDIO_CHANNELS
+      })
+    })
+    parser.on('packet', p => {
+      if (attempt.done || audioDone || p.config || p.data.length === 0) {
+        return
+      }
+      this.emit('audioFrame', p.data)
+    })
+    parser.on('unavailable', id => dropAudio(`scrcpy audio disabled (codec id ${id})`))
+    parser.on('error', err => dropAudio(err.message))
+
+    audio.on('data', (chunk: Buffer) => {
+      if (!audioDone && !attempt.done && chunk.length) {
+        parser.push(chunk)
+      }
+    })
+    audio.on('end', () => dropAudio('audio socket ended'))
+    audio.on('close', () => dropAudio('audio socket closed'))
+    audio.on('error', err => dropAudio(`audio socket error: ${err.message}`))
+  }
+
   private fail(attempt: Attempt, reason: string) {
     if (attempt.done || this.attempt !== attempt) {
       return
@@ -518,6 +600,7 @@ export class H264Producer extends EventEmitter.EventEmitter<Events> {
       attempt.watchdog = null
     }
     discard(attempt.video)
+    discard(attempt.audio)
     discard(attempt.control)
     discard(attempt.shell)
     await this.kill(attempt.scid)

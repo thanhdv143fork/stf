@@ -14,6 +14,9 @@ const {stream, notifyFailure} = vi.hoisted(() => ({
   stream: {
     publish: null as ((state: AndroidDisplayState | null) => void) | null
   , ready: null as ((revision: string | null) => void) | null
+  , audioAvailable: null as ((available: boolean) => void) | null
+  , setAudioEnabled: vi.fn()
+  , rotateViewBy: vi.fn()
   , prepare: vi.fn()
   , accept: vi.fn()
   , cancel: vi.fn()
@@ -25,24 +28,33 @@ vi.mock('@/core/devices/store', () => ({useUserDevices: () => ({devices: []})}))
 vi.mock('@/ui/notify', () => ({notifyFailure}))
 vi.mock('../screen/DeviceScreen', async() => {
   const {useEffect, useImperativeHandle} = await import('react')
-  function DeviceScreen({onAndroidDisplayChange, onAndroidInputReady, foldSwitchRef}: {
+  function DeviceScreen({onAndroidDisplayChange, onAndroidInputReady, onAudioAvailable
+    , foldSwitchRef, audioRef}: {
     onAndroidDisplayChange?: (state: AndroidDisplayState | null) => void
     onAndroidInputReady?: (revision: string | null) => void
+    onAudioAvailable?: (available: boolean) => void
     foldSwitchRef?: Ref<FoldSwitchScreen>
+    audioRef?: Ref<{setAudioEnabled: (enabled: boolean) => void; rotateViewBy: (delta: number) => void}>
   }) {
     useImperativeHandle(foldSwitchRef, () => ({
       prepareFoldSwitch: stream.prepare
     , acceptFoldSwitch: stream.accept
     , cancelFoldSwitch: stream.cancel
     }), [])
+    useImperativeHandle(audioRef, () => ({
+      setAudioEnabled: stream.setAudioEnabled
+    , rotateViewBy: stream.rotateViewBy
+    }), [])
     useEffect(() => {
       stream.publish = onAndroidDisplayChange ?? null
       stream.ready = onAndroidInputReady ?? null
+      stream.audioAvailable = onAudioAvailable ?? null
       return () => {
         stream.publish = null
         stream.ready = null
+        stream.audioAvailable = null
       }
-    }, [onAndroidDisplayChange, onAndroidInputReady])
+    }, [onAndroidDisplayChange, onAndroidInputReady, onAudioAvailable])
     return null
   }
   return {DeviceScreen}
@@ -60,6 +72,7 @@ type PostureConfirmation = ReturnType<typeof accepted>
 describe('Foldable posture controls', () => {
   const setFoldablePosture = vi.fn<(mode: FoldablePostureMode, revision: string) => Promise<PostureConfirmation>>()
   const rotate = vi.fn<(rotation: number) => void>()
+  const keyPress = vi.fn<(key: string) => void>()
   let host: HTMLDivElement
   let root: ReturnType<typeof createRoot>
 
@@ -70,6 +83,9 @@ describe('Foldable posture controls', () => {
     }))
     setFoldablePosture.mockReset()
     rotate.mockReset()
+    keyPress.mockReset()
+    stream.setAudioEnabled.mockReset()
+    stream.rotateViewBy.mockReset()
     stream.prepare.mockReset().mockImplementation(() => {
       stream.ready?.(null)
       return true
@@ -97,7 +113,7 @@ describe('Foldable posture controls', () => {
       , enhancedName: 'Foldable', enhancedModel: 'Foldable', enhancedImage120: '', enhancedImage24: ''
       , enhancedStateAction: '', enhancedStatePassive: ''
     }
-    const control = {readOnly, setFoldablePosture, rotate} as unknown as Control
+    const control = {readOnly, setFoldablePosture, rotate, keyPress} as unknown as Control
     await act(async() => root.render(<AuthProviders><MemoryRouter>
       <DeviceControlPanel device={device} control={control} standalone={standalone} />
     </MemoryRouter></AuthProviders>))
@@ -158,7 +174,8 @@ describe('Foldable posture controls', () => {
     expect(postureButton('Unfold').hasAttribute('data-pending')).toBe(false)
     expect(postureButton('Unfold').disabled).toBe(true)
     expect(toolbarButton('Landscape').disabled).toBe(true)
-    expect(toolbarButton('Rotate Left').disabled).toBe(true)
+    expect(toolbarButton('Portrait').disabled).toBe(true)
+    expect(toolbarButton('Rotate Left').disabled).toBe(false)
     expect(toolbarButton('Stop Using').disabled).toBe(false)
     await act(async() => complete(accepted('folded', cover.revision)))
     expect(stream.accept).toHaveBeenCalledExactlyOnceWith(cover.revision)
@@ -183,47 +200,48 @@ describe('Foldable posture controls', () => {
     await publish('sensor', landscape)
     expect(toolbarButton('Landscape').getAttribute('aria-pressed')).toBe('true')
     expect(toolbarButton('Portrait').getAttribute('aria-pressed')).toBe('false')
-    await act(async() => toolbarButton('Rotate Left').click())
-    expect(rotate).toHaveBeenLastCalledWith(180)
+    await act(async() => toolbarButton('Portrait').click())
+    expect(rotate).toHaveBeenLastCalledWith(0)
 
     expect(toolbarButton('Portrait').disabled).toBe(true)
+    expect(toolbarButton('Landscape').disabled).toBe(true)
     expect(postureButton('Fold').disabled).toBe(true)
-    await act(async() => toolbarButton('Portrait').click())
-    expect(rotate).toHaveBeenCalledExactlyOnceWith(180)
+    await act(async() => toolbarButton('Landscape').click())
+    expect(rotate).toHaveBeenCalledExactlyOnceWith(0)
     await act(async() => vi.advanceTimersByTimeAsync(400))
     expect(toolbarButton('Landscape').getAttribute('aria-pressed')).toBe('true')
 
     await publish('sensor', main, false)
-    expect(toolbarButton('Rotate Right').disabled).toBe(true)
+    expect(toolbarButton('Landscape').disabled).toBe(true)
     await act(async() => stream.ready!(main.revision))
-    expect(toolbarButton('Rotate Right').disabled).toBe(false)
+    expect(toolbarButton('Landscape').disabled).toBe(false)
     expect(toolbarButton('Portrait').getAttribute('aria-pressed')).toBe('true')
 
     await act(async() => stream.ready!(null))
-    expect(toolbarButton('Rotate Right').disabled).toBe(true)
+    expect(toolbarButton('Landscape').disabled).toBe(true)
     expect(toolbarButton('Stop Using').disabled).toBe(false)
     await act(async() => stream.publish!(null))
-    expect(toolbarButton('Rotate Right').disabled).toBe(true)
+    expect(toolbarButton('Landscape').disabled).toBe(true)
     await publish('sensor')
-    expect(toolbarButton('Rotate Right').disabled).toBe(false)
+    expect(toolbarButton('Landscape').disabled).toBe(false)
   })
 
   it('keeps ordinary controls available when a revisioned screen cannot change posture', async() => {
     await render()
-    expect(toolbarButton('Rotate Right').disabled).toBe(false)
+    expect(toolbarButton('Landscape').disabled).toBe(false)
     await act(async() => {
       stream.publish!({selected: main, singleTouch: false, projection: true})
       stream.ready!(main.revision)
     })
     expect(postureGroup()).toBeNull()
-    expect(toolbarButton('Rotate Right').disabled).toBe(true)
+    expect(toolbarButton('Landscape').disabled).toBe(true)
     expect(toolbarButton('Stop Using').disabled).toBe(false)
-    await act(async() => toolbarButton('Rotate Right').click())
+    await act(async() => toolbarButton('Landscape').click())
     expect(rotate).not.toHaveBeenCalled()
 
     await publish('sensor')
     expect(postureGroup()).not.toBeNull()
-    expect(toolbarButton('Rotate Right').disabled).toBe(false)
+    expect(toolbarButton('Landscape').disabled).toBe(false)
   })
 
   it('lets the operator retry a rotation when no new frame arrives', async() => {
@@ -232,11 +250,11 @@ describe('Foldable posture controls', () => {
     await publish('sensor')
     await act(async() => toolbarButton('Landscape').click())
     expect(rotate).toHaveBeenCalledExactlyOnceWith(90)
-    expect(toolbarButton('Rotate Right').disabled).toBe(true)
+    expect(toolbarButton('Landscape').disabled).toBe(true)
     await act(async() => vi.advanceTimersByTimeAsync(5000))
-    expect(toolbarButton('Rotate Right').disabled).toBe(false)
-    await act(async() => toolbarButton('Rotate Right').click())
-    expect(rotate).toHaveBeenLastCalledWith(270)
+    expect(toolbarButton('Landscape').disabled).toBe(false)
+    await act(async() => toolbarButton('Landscape').click())
+    expect(rotate).toHaveBeenCalledTimes(2)
   })
 
   it('finishes Follow hinge when a newer verified revision is ready', async() => {
@@ -302,5 +320,45 @@ describe('Foldable posture controls', () => {
     expect(postureButton('Fold').disabled).toBe(true)
     await act(async() => postureButton('Fold').click())
     expect(setFoldablePosture).not.toHaveBeenCalled()
+  })
+
+  it('sends hardware volume keys and toggles stream audio from the toolbar', async() => {
+    await render()
+    expect(toolbarButton('Audio unavailable').disabled).toBe(true)
+
+    await act(async() => toolbarButton('Mute').click())
+    await act(async() => toolbarButton('Volume Down').click())
+    await act(async() => toolbarButton('Volume Up').click())
+    expect(keyPress.mock.calls).toEqual([['mute'], ['volume_down'], ['volume_up']])
+
+    await act(async() => stream.audioAvailable?.(true))
+    const unmuteBtn = toolbarButton('Unmute Audio')
+    expect(unmuteBtn.disabled).toBe(false)
+    await act(async() => unmuteBtn.click())
+    expect(stream.setAudioEnabled).toHaveBeenCalledWith(true)
+
+    const muteBtn = toolbarButton('Mute Audio')
+    expect(muteBtn.getAttribute('aria-pressed')).toBe('true')
+    await act(async() => muteBtn.click())
+    expect(stream.setAudioEnabled).toHaveBeenCalledWith(false)
+  })
+
+  it('disables hardware volume keys in read-only mode but keeps stream audio toggleable', async() => {
+    await render(true)
+    expect(toolbarButton('Mute').disabled).toBe(true)
+    expect(toolbarButton('Volume Down').disabled).toBe(true)
+    expect(toolbarButton('Volume Up').disabled).toBe(true)
+
+    await act(async() => stream.audioAvailable?.(true))
+    expect(toolbarButton('Unmute Audio').disabled).toBe(false)
+  })
+
+  it('rotates only the web view on Rotate Left and Rotate Right without calling device rotate', async() => {
+    await render(true)
+    await act(async() => toolbarButton('Rotate Left').click())
+    await act(async() => toolbarButton('Rotate Right').click())
+    await act(async() => toolbarButton('Rotate Right').click())
+    expect(stream.rotateViewBy.mock.calls).toEqual([[-90], [90], [90]])
+    expect(rotate).not.toHaveBeenCalled()
   })
 })

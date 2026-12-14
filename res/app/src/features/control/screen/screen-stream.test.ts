@@ -113,6 +113,7 @@ function fixture(platform = 'iOS', canDecodeHevc = true, overrides: Partial<Devi
   const onWdaInputReady = vi.fn()
   const onAndroidDisplay = vi.fn()
   const onAndroidInputReady = vi.fn()
+  const onAudioAvailable = vi.fn()
   const screen: ScreenGeometry = {rotation: 0, bounds: {x: 0, y: 0, w: 0, h: 0}}
   const positioner = document.createElement('div')
   const stream = startScreenStream({url: 'wss://stf.test/screen', root
@@ -120,11 +121,12 @@ function fixture(platform = 'iOS', canDecodeHevc = true, overrides: Partial<Devi
     , screen
     , wdaScreen
     , getDevice: () => device, isShown: shown, canControl, onDisplayError, onFirstFrame
-    , onInputReady, onWdaInputReady, onStatusChange, onAndroidDisplay, onAndroidInputReady})
+    , onInputReady, onWdaInputReady, onStatusChange, onAndroidDisplay, onAndroidInputReady
+    , onAudioAvailable})
   return {
     device, stream, root, canvas, context, getOtherCanvasContext, decode, bitmap, hidden, shown, onStatusChange
   , canControl, onDisplayError, onFirstFrame, onInputReady, onWdaInputReady, onAndroidDisplay
-  , onAndroidInputReady, screen, positioner
+  , onAndroidInputReady, onAudioAvailable, screen, positioner
   }
 }
 
@@ -1802,5 +1804,89 @@ describe('Android H.264 video', () => {
     expect(context.drawImage).toHaveBeenCalledTimes(2)
     expect(onAndroidInputReady).toHaveBeenLastCalledWith(rotated.revision)
     stream.stop()
+  })
+
+  it('negotiates Opus audio over the H.264 socket without forwarding audio packets to VideoDecoder', async() => {
+    const audioDecode = vi.fn()
+    vi.stubGlobal('EncodedAudioChunk', class {
+      constructor(public init: {type: string; timestamp: number; data: Uint8Array}) {}
+    })
+    vi.stubGlobal('AudioDecoder', class {
+      state = 'unconfigured'
+      decodeQueueSize = 0
+      configure() {
+        this.state = 'configured'
+      }
+      decode(chunk: unknown) {
+        audioDecode(chunk)
+      }
+      close() {
+        this.state = 'closed'
+      }
+    })
+    vi.stubGlobal('AudioContext', class {
+      state = 'running'
+      currentTime = 0
+      destination = {}
+      resume() {
+        return Promise.resolve()
+      }
+      close() {
+        return Promise.resolve()
+      }
+      createGain() {
+        return {connect: vi.fn(), disconnect: vi.fn()}
+      }
+    })
+
+    const {stream, onAudioAvailable} = await h264Fixture()
+    const socket = Socket.instances[0]!
+    await showH264Frame(socket)
+    const videoDecoder = Decoder.instances[0]!
+    const videoCallsBefore = videoDecoder.decode.mock.calls.length
+
+    socket.message('audio ' + JSON.stringify({codec: 'opus', sampleRate: 48000, channels: 2}))
+    expect(onAudioAvailable).toHaveBeenLastCalledWith(true)
+
+    socket.sent = []
+    stream.setAudioEnabled(true)
+    expect(socket.sent).toEqual(['audio on'])
+
+    const audioPacket = new Uint8Array([3, 0xfc, 0x10, 0x20]).buffer
+    socket.message(audioPacket)
+    expect(audioDecode).toHaveBeenCalledOnce()
+    expect(videoDecoder.decode.mock.calls.length).toBe(videoCallsBefore)
+
+    socket.sent = []
+    stream.setAudioEnabled(false)
+    expect(socket.sent).toEqual(['audio off'])
+
+    socket.message('audio unavailable')
+    expect(onAudioAvailable).toHaveBeenLastCalledWith(false)
+    stream.stop()
+  })
+
+  it('rotates web view independently by 90, 180, and 270 degrees', async() => {
+    const {stream, root, canvas, screen} = await h264Fixture()
+    const socket = Socket.instances[0]!
+    await showH264Frame(socket)
+
+    stream.rotateViewBy(90)
+    expect(screen.viewRotation).toBe(90)
+    expect(canvas.style.transform).toBe('rotate(90deg)')
+    expect(root.classList.contains('rotated')).toBe(true)
+
+    stream.rotateViewBy(90)
+    expect(screen.viewRotation).toBe(180)
+    expect(canvas.style.transform).toBe('rotate(180deg)')
+    expect(root.classList.contains('rotated')).toBe(false)
+
+    stream.rotateViewBy(-90)
+    expect(screen.viewRotation).toBe(90)
+    expect(canvas.style.transform).toBe('rotate(90deg)')
+    expect(root.classList.contains('rotated')).toBe(true)
+
+    stream.stop()
+    expect(screen.viewRotation).toBe(0)
   })
 })

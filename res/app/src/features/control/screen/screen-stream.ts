@@ -2,6 +2,7 @@ import type {Device} from '@/core/devices/types'
 import {canViewDevice, hasControlAccess, isAutomated} from '@/core/devices/enhance'
 import {scalingCoordinator, type ScalingCoordinator} from '@/core/scaling'
 import {rotator} from './rotator'
+import {AUDIO_FRAME_KIND, createAudioPlayer, supportsOpusAudio, type AudioPlayer} from './screen-audio'
 import {startHevcScreen, supportsAndroidH264, supportsHevcScreen} from './screen-hevc'
 import {startMseH264Screen, supportsMseH264} from './screen-h264-mse'
 import type {AndroidDisplayTarget, FoldablePostureMode} from '../../../../../../lib/types/android-display'
@@ -16,6 +17,7 @@ export interface ScreenBounds {
 
 export interface ScreenGeometry {
   rotation: number
+  viewRotation?: number
   bounds: ScreenBounds
   inputScaler?: ScalingCoordinator
 }
@@ -49,6 +51,7 @@ export interface ScreenStreamOptions {
   onAndroidDisplay?: (state: AndroidDisplayState | null) => void
   onAndroidInputReady?: (revision: string | null) => void
   onFoldSwitchInterrupted?: () => void
+  onAudioAvailable?: (available: boolean) => void
 }
 
 export interface FoldSwitchScreen {
@@ -62,6 +65,8 @@ export interface ScreenStream extends FoldSwitchScreen {
   resize: () => void
   retry: () => void
   stop: () => void
+  setAudioEnabled: (enabled: boolean) => void
+  rotateViewBy: (delta: number) => void
 }
 
 interface BoundSize {
@@ -170,6 +175,10 @@ export function startScreenStream(options: ScreenStreamOptions): ScreenStream {
   let androidCodec: 'pending' | 'h264' | 'jpeg' = 'jpeg'
   let h264: ReturnType<typeof startHevcScreen> | null = null
   let h264Header: string | null = null
+  let audioAvailable = false
+  let audioEnabled = false
+  let audioHeader: string | null = null
+  let audioPlayer: AudioPlayer | null = null
   // Media Source Extensions play H.264 where WebCodecs is missing (a non-secure context).
   let h264Mse = false
   let h264StartBound: ReturnType<typeof setTimeout> | undefined
@@ -305,7 +314,8 @@ export function startScreenStream(options: ScreenStreamOptions): ScreenStream {
       return false
     }
 
-    adjustedBoundSize = isSideways(screen.rotation) ? adjustBoundedSize(h, w) : adjustBoundedSize(w, h)
+    const sideways = isSideways(screen.rotation) !== isSideways(viewRotation)
+    adjustedBoundSize = sideways ? adjustBoundedSize(h, w) : adjustBoundedSize(w, h)
     sendSize()
     return true
   }
@@ -481,6 +491,10 @@ export function startScreenStream(options: ScreenStreamOptions): ScreenStream {
       }
       ws.send('on')
       androidSubscribed = true
+      if (audioEnabled && androidCodec === 'h264') {
+        audioPlayer?.unlock()
+        ws.send('audio on')
+      }
       armH264StartBound(ws)
       sendSize()
     }
@@ -507,6 +521,8 @@ export function startScreenStream(options: ScreenStreamOptions): ScreenStream {
   let cachedImageHeight = 0
   let cachedImageScale = 0
   let cssRotation = 0
+  let viewRotation = 0
+  let viewCssRotation = 0
   let alwaysUpright = false
 
   function applyQuirks(banner: {quirks: {alwaysUpright: boolean}}) {
@@ -577,6 +593,36 @@ export function startScreenStream(options: ScreenStreamOptions): ScreenStream {
       cachedScreen.rotation !== screen.rotation
   }
 
+  function applyDisplayTransform() {
+    canvas.style.transform = `rotate(${cssRotation + viewCssRotation}deg)`
+    const sideways = alwaysUpright ?
+      isSideways(viewRotation) :
+      isSideways(screen.rotation) !== isSideways(viewRotation)
+    if (cachedImageWidth && cachedImageHeight) {
+      if (sideways) {
+        canvasAspect = cachedImageHeight / cachedImageWidth
+        root.classList.add('rotated')
+      }
+      else {
+        canvasAspect = cachedImageWidth / cachedImageHeight
+        root.classList.remove('rotated')
+      }
+    }
+    positioner.style.transform = alwaysUpright ? `rotate(${-cssRotation}deg)` : ''
+    maybeFlipLetterbox()
+  }
+
+  function rotateViewBy(delta: number) {
+    if (stopped) {
+      return
+    }
+    viewCssRotation += delta
+    viewRotation = ((viewCssRotation % 360) + 360) % 360
+    screen.viewRotation = viewRotation
+    applyDisplayTransform()
+    updateBounds()
+  }
+
   function updateImageArea(width: number, height: number, scale: number) {
     if (!hasImageAreaChanged(width, height, scale)) {
       return
@@ -597,24 +643,12 @@ export function startScreenStream(options: ScreenStreamOptions): ScreenStream {
     }
 
     cssRotation += rotator(cachedScreen.rotation, screen.rotation)
-    canvas.style.transform = `rotate(${cssRotation}deg)`
 
     cachedScreen.bounds.h = screen.bounds.h
     cachedScreen.bounds.w = screen.bounds.w
     cachedScreen.rotation = screen.rotation
 
-    if (isSideways(screen.rotation) && !alwaysUpright) {
-      canvasAspect = height / width
-      root.classList.add('rotated')
-    }
-    else {
-      canvasAspect = width / height
-      root.classList.remove('rotated')
-    }
-
-    positioner.style.transform = alwaysUpright ? `rotate(${-cssRotation}deg)` : ''
-
-    maybeFlipLetterbox()
+    applyDisplayTransform()
   }
 
   function drawImage(image: CanvasImageSource, width: number, height: number, scale = frontBackRatio) {
@@ -782,6 +816,59 @@ export function startScreenStream(options: ScreenStreamOptions): ScreenStream {
       (typeof appliedDisplay === 'undefined' || appliedDisplay === androidDisplay?.revision)
   }
 
+  function setAudioAvailable(available: boolean) {
+    if (audioAvailable !== available) {
+      audioAvailable = available
+      options.onAudioAvailable?.(available)
+    }
+  }
+
+  function stopAudio(keepPreference = false) {
+    audioHeader = null
+    if (keepPreference) {
+      audioPlayer?.mute()
+    }
+    else {
+      audioEnabled = false
+      audioPlayer?.close()
+      audioPlayer = null
+    }
+    setAudioAvailable(false)
+  }
+
+  function setAudioEnabled(enabled: boolean) {
+    if (stopped || isIPhone()) {
+      return
+    }
+    if (enabled && !supportsOpusAudio()) {
+      setAudioAvailable(false)
+      return
+    }
+    audioEnabled = enabled
+    if (enabled) {
+      audioPlayer ??= createAudioPlayer(() => {
+        audioEnabled = false
+        setAudioAvailable(false)
+        if (ws && isOpen()) {
+          ws.send('audio off')
+        }
+      })
+      audioPlayer.unlock()
+      if (audioHeader) {
+        audioPlayer.configure(audioHeader)
+      }
+      if (ws && isOpen() && androidCodec === 'h264') {
+        ws.send('audio on')
+      }
+    }
+    else {
+      audioPlayer?.mute()
+      if (ws && isOpen()) {
+        ws.send('audio off')
+      }
+    }
+  }
+
   function closeH264() {
     endH264Hold()
     h264Rotation = null
@@ -789,6 +876,7 @@ export function startScreenStream(options: ScreenStreamOptions): ScreenStream {
     h264?.close()
     h264 = null
     h264Header = null
+    stopAudio(true)
   }
 
   // A device that never sends a header (scrcpy keeps failing to start) would
@@ -978,6 +1066,12 @@ export function startScreenStream(options: ScreenStreamOptions): ScreenStream {
 
   function receiveAndroidData(data: ArrayBuffer, socket: WebSocket) {
     const bytes = new Uint8Array(data, 0, Math.min(2, data.byteLength))
+    if (bytes[0] === AUDIO_FRAME_KIND && androidCodec === 'h264') {
+      if (audioEnabled && audioPlayer && shouldUpdateScreen() && data.byteLength > 1) {
+        audioPlayer.receive(new Uint8Array(data, 1))
+      }
+      return
+    }
     if (bytes[0] === 0xff && bytes[1] === 0xd8) {
       if (androidCodec === 'h264') {
         // An older provider ignores `h264` and keeps sending JPEG.
@@ -1167,6 +1261,20 @@ export function startScreenStream(options: ScreenStreamOptions): ScreenStream {
       else if (typeof message.data === 'string' && message.data.startsWith('h264 ') && !iphone) {
         openH264(message.data.slice('h264 '.length), socket)
       }
+      else if (message.data === 'audio unavailable' && !iphone) {
+        audioHeader = null
+        audioPlayer?.mute()
+        setAudioAvailable(false)
+      }
+      else if (typeof message.data === 'string' && message.data.startsWith('audio ') && !iphone) {
+        if (androidCodec === 'h264' && supportsOpusAudio()) {
+          audioHeader = message.data.slice('audio '.length)
+          setAudioAvailable(true)
+          if (audioEnabled && audioPlayer) {
+            audioPlayer.configure(audioHeader)
+          }
+        }
+      }
       else if (typeof message.data === 'string' && message.data.startsWith('displays ') && !iphone) {
         try {
           updateAndroidDisplay(JSON.parse(message.data.slice('displays '.length)))
@@ -1299,10 +1407,12 @@ export function startScreenStream(options: ScreenStreamOptions): ScreenStream {
 
   function stop() {
     stopped = true
+    screen.viewRotation = 0
     root.classList.remove('revisioned-rotation')
     root.removeAttribute('data-screen-codec')
     closeHevc()
     closeH264()
+    stopAudio(false)
     clearFrame()
     updateStatus()
     cancelRetry()
@@ -1318,5 +1428,8 @@ export function startScreenStream(options: ScreenStreamOptions): ScreenStream {
   }
   resize()
 
-  return {checkEnabled, resize, retry, stop, prepareFoldSwitch, acceptFoldSwitch, cancelFoldSwitch}
+  return {
+    checkEnabled, resize, retry, stop, setAudioEnabled, rotateViewBy
+  , prepareFoldSwitch, acceptFoldSwitch, cancelFoldSwitch
+  }
 }

@@ -158,10 +158,9 @@ var builder = function(yargs: Argv) {
     })
     .option('lock-rotation', {
       describe: 'Whether to lock rotation when devices are being used. ' +
-        'Otherwise changing device orientation may not always work due to ' +
-        'sensitive sensors quickly or immediately reverting it back to the ' +
-        'physical orientation.'
+        'Negate with --no-lock-rotation.'
     , type: 'boolean'
+    , default: true
     })
     .option('mute-master', {
       describe: 'Whether to mute master volume.'
@@ -347,7 +346,7 @@ var providerArgs = function(argv: CommandArgv<typeof builder>) {
       '--screen-access-api-url', util.format('http://127.0.0.1:%d', argv.apiPort)
     , '--screen-access-origin', new URL(argv.appUrl || util.format('http://%s:%d', argv.publicIp, argv.port)).origin
     ] : [])
-    .concat(argv.lockRotation ? ['--lock-rotation'] : [])
+    .concat(!argv.lockRotation ? ['--no-lock-rotation'] : [])
     .concat(!argv.cleanup ? ['--no-cleanup'] : [])
     .concat(argv.cleanupDisableBluetooth ? ['--cleanup-disable-bluetooth'] : [])
     .concat(argv.cleanupBluetoothBonds ? ['--cleanup-bluetooth-bonds'] : [])

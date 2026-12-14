@@ -20,6 +20,11 @@ const FINGER_COUNT = 10
 const BOUNDS_DEBOUNCE_MS = 1000
 const fingerIndexes = Array.from({length: FINGER_COUNT}, (_, index) => index)
 
+export interface ScreenAudioControl {
+  setAudioEnabled: (enabled: boolean) => void
+  rotateViewBy: (delta: number) => void
+}
+
 export interface DeviceScreenProps {
   device: Device
   control: Control
@@ -29,12 +34,14 @@ export interface DeviceScreenProps {
   onAndroidDisplayChange?: (state: AndroidDisplayState | null) => void
   onAndroidInputReady?: (revision: string | null) => void
   onFoldSwitchInterrupted?: () => void
+  onAudioAvailable?: (available: boolean) => void
   foldSwitchRef?: Ref<FoldSwitchScreen>
+  audioRef?: Ref<ScreenAudioControl>
 }
 
 export function DeviceScreen({
   device, control, showScreen, androidDisplay = null, posturePending = false, onAndroidDisplayChange
-  , onAndroidInputReady, onFoldSwitchInterrupted, foldSwitchRef
+  , onAndroidInputReady, onFoldSwitchInterrupted, onAudioAvailable, foldSwitchRef, audioRef
 }: DeviceScreenProps) {
   const {t} = useTranslation()
   const streamStatusMessages = {
@@ -99,6 +106,11 @@ export function DeviceScreen({
   , cancelFoldSwitch: () => streamRef.current?.cancelFoldSwitch()
   }), [])
 
+  useImperativeHandle(audioRef, () => ({
+    setAudioEnabled: enabled => streamRef.current?.setAudioEnabled(enabled)
+  , rotateViewBy: delta => streamRef.current?.rotateViewBy(delta)
+  }), [])
+
   useEffect(() => {
     const root = rootRef.current
     const positioner = positionerRef.current
@@ -125,6 +137,7 @@ export function DeviceScreen({
       , onStatusChange: setStreamStatus
       , ...(onAndroidDisplayChange ? {onAndroidDisplay: onAndroidDisplayChange} : {})
       , ...(onFoldSwitchInterrupted ? {onFoldSwitchInterrupted} : {})
+      , ...(onAudioAvailable ? {onAudioAvailable} : {})
       , onAndroidInputReady: revision => {
         setAndroidInputRevision(revision)
         setHasFrame(revision !== null)
@@ -158,9 +171,11 @@ export function DeviceScreen({
       onAndroidDisplayChange?.(null)
       setAndroidInputRevision(null)
       onAndroidInputReady?.(null)
+      onAudioAvailable?.(false)
       delete screen.inputScaler
     }
-  }, [url, wdaScreen, onAndroidDisplayChange, onAndroidInputReady, onFoldSwitchInterrupted])
+  }, [url, wdaScreen, onAndroidDisplayChange, onAndroidInputReady, onFoldSwitchInterrupted
+    , onAudioAvailable])
 
   useEffect(() => {
     streamRef.current?.checkEnabled()
