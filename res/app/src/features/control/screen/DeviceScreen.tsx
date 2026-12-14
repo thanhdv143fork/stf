@@ -13,7 +13,6 @@ import {bindScreenKeyboard} from './screen-keyboard'
 import {startScreenStream, type AndroidDisplayState, type DisplayError, type FoldSwitchScreen,
   type ScreenGeometry, type ScreenStream, type ScreenStreamStatus} from './screen-stream'
 import {bindScreenTouch} from './screen-touch'
-import {useGuestOrientation} from './use-guest-orientation'
 import './DeviceScreen.css'
 
 const FINGER_COUNT = 10
@@ -212,8 +211,6 @@ export function DeviceScreen({
     return !control.readOnly && input ? bindScreenKeyboard(input, control) : undefined
   }, [control, readOnly])
 
-  useGuestOrientation(control, control.readOnly)
-
   function retryLoadingScreen() {
     if (displayError === 'secure') {
       control.home()
@@ -227,7 +224,6 @@ export function DeviceScreen({
     <div ref={rootRef} className={`device-screen${mobile ? ' mobile-immersive' : ''}`}>
       <div ref={positionerRef} className='positioner'>
         <canvas ref={canvasRef} className='screen' />
-        <canvas className='hacky-stretcher' width={1} height={1} />
       </div>
       {!hasFrame && showScreen && !displayError && !streamStatus && (
         <div className='screen-placeholder screen-loading'>

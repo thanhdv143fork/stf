@@ -100,10 +100,18 @@ export function MobileControlOverlay({
     }
     sync()
     const onFullscreenChange = () => setFullscreen(Boolean(document.fullscreenElement))
+    const el = frameRef.current
+    const observer = typeof ResizeObserver !== 'undefined' && el ? new ResizeObserver(sync) : null
+    if (el) {
+      observer?.observe(el)
+    }
     window.addEventListener('resize', sync)
+    window.addEventListener('orientationchange', sync)
     document.addEventListener('fullscreenchange', onFullscreenChange)
     return () => {
+      observer?.disconnect()
       window.removeEventListener('resize', sync)
+      window.removeEventListener('orientationchange', sync)
       document.removeEventListener('fullscreenchange', onFullscreenChange)
     }
   }, [measureFrame])

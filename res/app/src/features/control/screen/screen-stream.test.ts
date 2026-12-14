@@ -1889,4 +1889,53 @@ describe('Android H.264 video', () => {
     stream.stop()
     expect(screen.viewRotation).toBe(0)
   })
+
+  it('sizes rotated frames to fit container without clipping and only stretches fillScreen on matching orientation', async() => {
+    const {stream, root, canvas, screen} = await h264Fixture()
+    const socket = Socket.instances[0]!
+    let rootW = 400
+    let rootH = 800
+    Object.defineProperties(root, {
+      offsetWidth: {get: () => rootW, configurable: true}
+    , offsetHeight: {get: () => rootH, configurable: true}
+    })
+    // Landscape remote device (200x100) inside portrait container (400x800)
+    const landscape = {...main, width: 100, height: 200, rotation: 90, revision: 'landscape'}
+    socket.message('displays ' + JSON.stringify({selected: landscape, singleTouch: false}))
+    socket.message('start ' + JSON.stringify({display: landscape, quirks: {alwaysUpright: true}}))
+    await showH264Frame(socket, h264Header({width: 200, height: 100}), {width: 200, height: 100})
+
+    // Fit mode: landscape 200x100 fits inside 400x800 as 400x200
+    expect(canvas.style.width).toBe('400px')
+    expect(canvas.style.height).toBe('200px')
+
+    // Fill mode with mismatched orientation (landscape image in portrait container) must not squish
+    stream.setFillScreen(true)
+    expect(screen.fillScreen).toBe(false)
+    expect(canvas.style.width).toBe('400px')
+    expect(canvas.style.height).toBe('200px')
+
+    // Rotating view 90° aligns landscape image vertically with portrait container -> fills 800x400 (rotated = 400x800)
+    stream.rotateViewBy(90)
+    expect(screen.fillScreen).toBe(true)
+    expect(canvas.style.width).toBe('800px')
+    expect(canvas.style.height).toBe('400px')
+
+    // Turning off Fill in rotated view preserves exact 2:1 aspect ratio inside 400x800
+    stream.setFillScreen(false)
+    expect(screen.fillScreen).toBe(false)
+    expect(canvas.style.width).toBe('800px')
+    expect(canvas.style.height).toBe('400px')
+
+    // Rotating container to landscape (800x400) while viewRotation is 90° updates bounds & fits 400x200 (rotated = 200x400)
+    rootW = 800
+    rootH = 400
+    stream.resize()
+    expect(screen.bounds.w).toBe(800)
+    expect(screen.bounds.h).toBe(400)
+    expect(canvas.style.width).toBe('400px')
+    expect(canvas.style.height).toBe('200px')
+
+    stream.stop()
+  })
 })

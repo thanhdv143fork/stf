@@ -596,11 +596,34 @@ export function startScreenStream(options: ScreenStreamOptions): ScreenStream {
       cachedScreen.rotation !== screen.rotation
   }
 
-  function applyFillSize(sideways: boolean) {
-    root.classList.toggle('fill-screen', fillScreen)
-    if (fillScreen && sideways && root.offsetWidth > 0 && root.offsetHeight > 0) {
-      canvas.style.width = `${root.offsetHeight}px`
-      canvas.style.height = `${root.offsetWidth}px`
+  function applyCanvasSize(sideways: boolean) {
+    const rootW = root.offsetWidth
+    const rootH = root.offsetHeight
+    const orientationsMatch = !cachedImageWidth || !cachedImageHeight || !rootW || !rootH ?
+      true :
+      canvasAspect === 1 || parentAspect === 1 || (canvasAspect > 1) === (parentAspect > 1)
+    const effectiveFill = fillScreen && orientationsMatch
+    screen.fillScreen = effectiveFill
+    root.classList.toggle('fill-screen', effectiveFill)
+
+    if (rootW <= 0 || rootH <= 0) {
+      canvas.style.width = ''
+      canvas.style.height = ''
+      return
+    }
+
+    if (effectiveFill) {
+      canvas.style.width = `${sideways ? rootH : rootW}px`
+      canvas.style.height = `${sideways ? rootW : rootH}px`
+      return
+    }
+
+    if (cachedImageWidth > 0 && cachedImageHeight > 0) {
+      const scale = sideways ?
+        Math.min(rootH / cachedImageWidth, rootW / cachedImageHeight) :
+        Math.min(rootW / cachedImageWidth, rootH / cachedImageHeight)
+      canvas.style.width = `${cachedImageWidth * scale}px`
+      canvas.style.height = `${cachedImageHeight * scale}px`
     }
     else {
       canvas.style.width = ''
@@ -609,6 +632,11 @@ export function startScreenStream(options: ScreenStreamOptions): ScreenStream {
   }
 
   function applyDisplayTransform() {
+    const w = root.offsetWidth
+    const h = root.offsetHeight
+    if (w > 0 && h > 0) {
+      parentAspect = w / h
+    }
     canvas.style.transform = `rotate(${cssRotation + viewCssRotation}deg)`
     const sideways = alwaysUpright ?
       isSideways(viewRotation) :
@@ -624,7 +652,7 @@ export function startScreenStream(options: ScreenStreamOptions): ScreenStream {
       }
     }
     positioner.style.transform = alwaysUpright ? `rotate(${-cssRotation}deg)` : ''
-    applyFillSize(sideways)
+    applyCanvasSize(sideways)
     maybeFlipLetterbox()
   }
 
@@ -633,7 +661,6 @@ export function startScreenStream(options: ScreenStreamOptions): ScreenStream {
       return
     }
     fillScreen = fill
-    screen.fillScreen = fill
     applyDisplayTransform()
   }
 
@@ -1411,13 +1438,17 @@ export function startScreenStream(options: ScreenStreamOptions): ScreenStream {
   }
 
   function resize() {
-    parentAspect = root.offsetWidth / root.offsetHeight
-    if (fillScreen) {
-      const sideways = alwaysUpright ?
-        isSideways(viewRotation) :
-        isSideways(screen.rotation) !== isSideways(viewRotation)
-      applyFillSize(sideways)
+    const w = root.offsetWidth
+    const h = root.offsetHeight
+    if (w > 0 && h > 0) {
+      screen.bounds.w = w
+      screen.bounds.h = h
+      parentAspect = w / h
     }
+    const sideways = alwaysUpright ?
+      isSideways(viewRotation) :
+      isSideways(screen.rotation) !== isSideways(viewRotation)
+    applyCanvasSize(sideways)
     maybeFlipLetterbox()
   }
 
