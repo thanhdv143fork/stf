@@ -107,6 +107,20 @@ export default function DeviceControlPanel({device, control, standalone, mobile 
   }, [fillScreen])
 
   useEffect(() => {
+    if (!mobile) {
+      return undefined
+    }
+    const prevHtmlBg = document.documentElement.style.background
+    const prevBodyBg = document.body.style.background
+    document.documentElement.style.background = '#000'
+    document.body.style.background = '#000'
+    return () => {
+      document.documentElement.style.background = prevHtmlBg
+      document.body.style.background = prevBodyBg
+    }
+  }, [mobile])
+
+  useEffect(() => {
     if (!mobile || !navigator.wakeLock) {
       return undefined
     }
@@ -271,9 +285,8 @@ export default function DeviceControlPanel({device, control, standalone, mobile 
   )
 
   if (standalone) {
-    const mobileClasses = mobile ? ` ${classes.mobile}${fillScreen ? ` ${classes.mobileFill}` : ''}` : ''
     return (
-      <div className={`${classes.panel} ${classes.standalone}${mobileClasses} interact-control stf-device-control`}>
+      <div className={`${classes.panel} ${classes.standalone}${mobile ? ` ${classes.mobile}` : ''} interact-control stf-device-control`}>
         {stage}
         {mobile && (
           <MobileControlOverlay
